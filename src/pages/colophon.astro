@@ -1,7 +1,14 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 
-const lastUpdated = '2026-06-23';
+import { execSync } from 'node:child_process';
+
+// date of the latest commit, so it changes on every push
+let lastUpdated = '';
+try {
+  lastUpdated = execSync('git log -1 --format=%cs', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+} catch {}
+if (!lastUpdated) lastUpdated = new Date().toISOString().slice(0, 10);
 ---
 
 <BaseLayout title="colophon — Mahdi Khamseh">
@@ -16,8 +23,9 @@ const lastUpdated = '2026-06-23';
   </p>
 
   <p>
-    The stochastic muse is a small poetry machine. It takes six words and returns three lines using a Bayesian model trained on the prose, poetry, and film of the <em>commonplace</em> tab.
-    Go check it out!
+    The <a href="/muse">stochastic muse</a> is a small poetry machine. It takes six words and returns three lines.
+    It has read everything in <em>fragments</em> and nothing else, and keeps a Bayesian model of how one word follows another.
+    It writes several hundred poems each time you ask, throws away the ones that steal from me, and gives you one of the few it can live with.
   </p>
 
   <div class="colophon-tech">

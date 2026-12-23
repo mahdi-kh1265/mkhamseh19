@@ -1,6 +1,6 @@
 ---
-// MuseForm — six word inputs + run button
-// Client-side JS handles the Blob/new-tab output
+// MuseForm — six word inputs + run button.
+// The engine (src/lib/muse.ts) runs in the browser, trained on /fragments.
 ---
 
 <div class="muse-section">
@@ -20,95 +20,45 @@
     </div>
     <button type="submit">run</button>
   </form>
+
+  <div id="muse-out" class="muse-out" aria-live="polite" hidden>
+    <div class="muse-poem"></div>
+    <p class="muse-stamp"></p>
+  </div>
 </div>
 
 <script>
-  /**
-   * Placeholder poem generator.
-   * Later this will call the stochastic-muse API.
-   */
-  async function generateMusePoem(words: string[]): Promise<string[]> {
-    // Placeholder: shuffle and recombine input words into three lines
-    const pool = words.filter(w => w.trim().length > 0);
-    if (pool.length === 0) {
-      return ['give me words', 'and I will give you', 'something back'];
-    }
+  import { train, compose } from '../lib/muse';
+  import { fragments } from '../data/fragments';
 
-    // Simple deterministic-ish recombination
-    const shuffle = (arr: string[]) => {
-      const a = [...arr];
-      for (let i = a.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [a[i], a[j]] = [a[j], a[i]];
-      }
-      return a;
-    };
-
-    const s = shuffle(pool);
-    const thirds = Math.ceil(s.length / 3);
-    return [
-      s.slice(0, thirds).join(' '),
-      s.slice(thirds, thirds * 2).join(' '),
-      s.slice(thirds * 2).join(' ') || s[0],
-    ];
-  }
-
-  function escapeHtml(str: string): string {
-    const div = document.createElement('div');
-    div.appendChild(document.createTextNode(str));
-    return div.innerHTML;
-  }
+  const model = train(fragments.map((f) => f.body ?? ''));
 
   const form = document.getElementById('muse-form') as HTMLFormElement;
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
+  const out = document.getElementById('muse-out') as HTMLElement;
+  const poemEl = out.querySelector('.muse-poem') as HTMLElement;
+  const stampEl = out.querySelector('.muse-stamp') as HTMLElement;
 
-    const inputs = form.querySelectorAll('input[type="text"]');
-    const words: string[] = [];
-    inputs.forEach((input) => {
-      words.push((input as HTMLInputElement).value);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const words = [...form.querySelectorAll('input')].map((i) => (i as HTMLInputElement).value);
+    const seed = (Math.random() * 2 ** 32) >>> 0;
+    const poem = compose(model, words, seed);
+
+    poemEl.replaceChildren();
+    stampEl.textContent = '';
+    out.hidden = false;
+
+    poem.lines.forEach((line, i) => {
+      const p = document.createElement('p');
+      p.textContent = line;
+      p.style.animationDelay = `${0.2 + i * 0.9}s`;
+      poemEl.appendChild(p);
     });
 
-    const lines = await generateMusePoem(words);
-
-    const safeLines = lines.map(l => escapeHtml(l));
-
-    const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>poem</title>
-<style>
-body {
-  background: #f1ede1;
-  color: #16130f;
-  font-family: Georgia, "Times New Roman", Times, serif;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 100vh;
-  margin: 0;
-  padding: 20px;
-}
-.poem {
-  text-align: left;
-  line-height: 2;
-  font-size: 18px;
-}
-</style>
-</head>
-<body>
-<div class="poem">
-${safeLines.map(l => `<p>${l}</p>`).join('\n')}
-</div>
-</body>
-</html>`;
-
-    const blob = new Blob([html], { type: 'text/html' });
-    const url = URL.createObjectURL(blob);
-    const w = window.open(url, '_blank');
-    // Revoke after a short delay to allow the page to load
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    const now = new Date();
+    const time = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).toLowerCase();
+    const no = String(seed % 10000).padStart(4, '0');
+    stampEl.textContent = `poem no. ${no} · ${time}`;
+    stampEl.style.animationDelay = `${0.2 + poem.lines.length * 0.9}s`;
   });
 </script>

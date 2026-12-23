@@ -15,7 +15,37 @@
   --nav-border-dark: #101611;
   --rule: #b9b0a0;
   --button-bg: #e4e0d4;
+  --button-hover: #d6d2c6;
+  --input-bg: #fff;
+  --nav-hover: #344a3f;
 }
+
+/* Night: after 9pm Minneapolis time (see BaseLayout) */
+html.night {
+  --bg: #0e1014;
+  --text: #cdc6b5;
+  --muted: #7b766a;
+  --link: #8fb0e0;
+  --visited: #b293c4;
+  --nav-bg: #1a1e2b;
+  --nav-bg-active: #090b11;
+  --nav-border-light: #3b4360;
+  --nav-border-dark: #040509;
+  --rule: #2a2d35;
+  --button-bg: #1c1f27;
+  --button-hover: #262a34;
+  --input-bg: #15181e;
+  --nav-hover: #262c40;
+  color-scheme: dark;
+}
+
+html.night img {
+  filter: brightness(0.82) contrast(1.05);
+}
+
+.night-only { display: none; }
+html.night .night-only { display: inline; }
+html.night .day-only { display: none; }
 
 /*
 Palette B: indigo
@@ -138,7 +168,7 @@ button {
 }
 
 button:hover {
-  background: #d6d2c6;
+  background: var(--button-hover);
 }
 
 button:active {
@@ -152,7 +182,7 @@ input[type="text"] {
   font-size: 14px;
   padding: 2px 4px;
   border: 1px solid var(--rule);
-  background: #fff;
+  background: var(--input-bg);
   color: var(--text);
 }
 
@@ -201,7 +231,7 @@ input[type="text"]:focus {
 }
 
 .top-nav a:hover {
-  background: #344a3f;
+  background: var(--nav-hover);
   color: #fff;
 }
 
@@ -404,7 +434,7 @@ input[type="text"]:focus {
 }
 
 .fragment-nav a:hover {
-  background: #344a3f;
+  background: var(--nav-hover);
   color: #fff;
 }
 
@@ -450,6 +480,93 @@ input[type="text"]:focus {
 
 .muse-grid input[type="text"] {
   width: 100%;
+}
+
+/* --- Muse output --- */
+
+.muse-out {
+  margin-top: 2.5em;
+}
+
+.muse-poem p,
+.muse-stamp {
+  opacity: 0;
+  animation: muse-in 1.4s ease forwards;
+}
+
+.muse-poem p {
+  margin-bottom: 0.2em;
+  font-size: 1.1rem;
+  line-height: 1.8;
+}
+
+.muse-stamp {
+  margin-top: 1.5em;
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+
+@keyframes muse-in {
+  from { opacity: 0; filter: blur(3px); }
+  to { opacity: 1; filter: blur(0); }
+}
+
+/* --- 404 catalog card --- */
+
+.card {
+  max-width: 520px;
+  margin: 1.5em 0 2em;
+  padding: 18px 22px 14px;
+  border: 1px solid var(--rule);
+  background:
+    repeating-linear-gradient(to bottom, transparent 0 25px, var(--rule) 25px 26px);
+  background-position: 0 14px;
+  font-family: "Courier New", Courier, monospace;
+  font-size: 14px;
+  line-height: 26px;
+  transform: rotate(-0.6deg);
+  box-shadow: 2px 3px 0 var(--rule);
+}
+
+.card-hole {
+  width: 12px;
+  height: 12px;
+  margin: 0 auto 4px;
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  background: var(--bg);
+}
+
+.card-row {
+  display: flex;
+  gap: 1em;
+}
+
+.card-row span:first-child {
+  flex: 0 0 90px;
+  color: var(--muted);
+}
+
+.card-row span:last-child {
+  overflow-wrap: anywhere;
+}
+
+.card-stamp {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 0 8px;
+  border: 2px solid #9b2c2c;
+  color: #9b2c2c;
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  transform: rotate(-4deg);
+  opacity: 0.8;
+}
+
+.lost-line {
+  font-style: italic;
+  max-width: 560px;
 }
 
 /* --- Colophon --- */

@@ -18,6 +18,14 @@ const currentPath = Astro.url.pathname;
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="Mahdi Khamseh — a small index of things I return to, things I make, and things I have not quite figured out." />
   <title>{title}</title>
+  <script is:inline>
+    // after dark in Minneapolis, the site goes dark too. ?time=night / ?time=day to peek.
+    (function () {
+      var q = new URLSearchParams(location.search).get('time');
+      var h = +new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/Chicago' }).format(new Date());
+      if (q === 'night' || (q !== 'day' && (h >= 21 || h < 6))) document.documentElement.classList.add('night');
+    })();
+  </script>
 </head>
 <body>
   <TopNav currentPath={currentPath} />
