@@ -11,78 +11,6 @@ export type Fragment = {
 
 export const fragments: Fragment[] = [
   {
-    title: "after a gig",
-    slug: "after a gig",
-    date: "2024-11-27",
-    type: "poem",
-    body: `	
-  Her eyes debone my sour voice into a soluble meat indebted with movement, with blood, muscle, vigour. If I was dead, surely, my soul swells with life in her presence!`,
-  },
-  {
-    title: "dinner at Si Cara",
-    slug: "dinner at Si Cara",
-    date: "2025-06-22",
-    type: "poem",
-    body: `our souls should have been immense 
-by now but our lives,				 our lives
-
-are not <em>circular</em>, 
-they do not 		grow in the
-
-waves of
-gray that		critique
-
-these bedrooms, somehow having swallowed
-
-this dwelling, possibly myself too, into 
-something 
-
-of an adamant stranger:	 as if the 
-
-trembling sun has lowered its
-eyes 					into the sink.`,
-  },
-  {
-    title: "casanegra",
-    slug: "casanegra",
-    date: "2025-08-24",
-    type: "poem",
-    body: `as if horses burned,
-into the grass like
-melted 		wicks: as if the hill
-
-of your breasts
-approached me and your
-browned bark bent like the almond	
-tree, breathed
-
-under my teeth, gallops becoming
-gasps, each cigarette leaching onto
-
-your face: waiting for the black hooves
-on your lips to trace
-patterns of smoke
-back into
-my lungs.`,
-  },
-  {
-    title: "untitled-01",
-    slug: "untitled-01",
-    date: "2025-09-17",
-    type: "poem",
-    body: `a long cigarette,
-		crates full of smoke,
-		drifting,
-
-towards your pale 
-
-cheeks:
-a penumbral
-silence, 
-carried 		horseback	
-`,
-  },
-  {
     title: "untitled-02",
     slug: "untitled-02",
     date: "2025-10-20",
@@ -165,27 +93,4 @@ carried 		horseback
     body: `
 the oars of silence have drugged my voice beyond recognition, grabbed me by the hem of my throat and, like a mirror being held against the face of a bald man, told me, “your language is old and naive” and I somehow must tell myself that I do not have an accent to myself!`,
   },
-  {
-    title: "untitled-09",
-    slug: "untitled-09",
-    subtitle: "something stupid I wrote after spending the previous day with her",
-    date: "2026-01-16",
-    type: "poem",
-    body: `
-it is our tongues that are speaking: dividing the ill-fated owners of silence into little refugees that grow on the edges of our hemmed throat, the way the black spots of the sun dress like desolate birds, the way <em>familiarity</em> caves into our knees, slowly we bend, slowly we learn, a sound, a whimper, a sentence, <em>give me your tongue</em> (this is a command), and I grip your mouth like an exiled moth, and the one who couldn’t stand it anymore, the one who begged for silence was set on fire.`,
-  },
-  {
-    title: "untitled-12",
-    slug: "untitled-12",
-    date: "2026-04-27",
-    type: "poem",
-    body: `
-(you are the cancer of a childhood that I could not
-defeat, eating me in my kitchen,
-God prays for your sailors to
-lay siege on consciousness but
-you are anything but timid, you have the tongue of a beginner, do
-not speak to me anymore)
-`,
-  }
 ];
