@@ -17,7 +17,7 @@
 import {
   BOS, BREAKS, COPY_WINDOW, EOS, Ngram, STOP, TAG_PARAMS, centroid, coherence, cos, isContent, isWord, legibility,
   legibilityFeatures, mulberry32, unpackVectors,
-  type MuseModelJSON, type Tag,
+  type MuseModelJSON, type Skeleton, type Tag,
 } from './muse-core.ts';
 
 export { mulberry32 };
@@ -25,7 +25,8 @@ export { mulberry32 };
 const CFG = {
   userBias: 2.6,
   fieldBias: 2.2, // pull toward the meaning of the six words
-  candidates: 320,
+  candidates: 140, // n-gram walks
+  templates: 260, // borrowed-grammar lines
   lines: [
     { min: 5, max: 9 },
     { min: 4, max: 8 },
@@ -44,6 +45,8 @@ export type MuseModel = {
   content: string[];
   copy: Set<string>;
   vecs: Map<string, Float32Array>;
+  skels: { s: Skeleton; v: Float32Array | null; n: number }[];
+  byTagShape: Map<string, string[]>;
   json: MuseModelJSON;
 };
 
@@ -57,6 +60,15 @@ export function hydrate(json: MuseModelJSON): MuseModel {
   for (const [v, row] of W.bi) {
     next.set(v, [...row.entries()].sort((a, b) => b[1] - a[1]).slice(0, 60).map(([w]) => w));
   }
+  const vecs = unpackVectors(json.vectors);
+  const byTagShape = new Map<string, string[]>();
+  for (const w of vecs.keys()) {
+    const t = json.lexicon[w];
+    if (!t || !SLOT.has(t)) continue;
+    const k = t + ':' + shapeOf(w);
+    if (!byTagShape.has(k)) byTagShape.set(k, []);
+    byTagShape.get(k)!.push(w);
+  }
   return {
     next,
     W,
@@ -65,10 +77,14 @@ export function hydrate(json: MuseModelJSON): MuseModel {
     vocab: [...W.uni.keys()].filter((w) => w !== EOS && w !== BOS),
     content: json.content,
     copy: new Set(json.copyGrams),
-    vecs: unpackVectors(json.vectors),
+    vecs,
+    skels: json.skeletons.map((s) => ({ s, v: centroid(vecs, s.t.filter(isContent)), n: s.t.filter(isWord).length })),
+    byTagShape,
     json,
   };
 }
+
+const SLOT = new Set<Tag>(['N', 'V', 'ADJ', 'ADV']);
 
 // ---------------------------------------------------------------------------
 // Input words → proxies
@@ -117,7 +133,7 @@ function assignProxies(m: MuseModel, words: string[], rand: () => number) {
 // ---------------------------------------------------------------------------
 // Generation
 // ---------------------------------------------------------------------------
-type Candidate = { model: string[][]; shown: string[][] };
+type Candidate = { model: string[][]; shown: string[][]; tags?: Map<string, Tag> };
 
 function sampleNext(
   m: MuseModel, u: string, v: string,
@@ -195,9 +211,90 @@ function generateOne(m: MuseModel, proxyOf: Map<string, string>, rand: () => num
     u = v; v = w;
     if (wordsInLine + 1 >= max) li++;
   }
-  const trimmed = model.map((l, i) => (i === 2 ? trimEnd(l) : l));
+  const trimmed = model.map(trimEnd);
   if (trimmed.some((l) => l.filter(isWord).length < 2)) return null;
   return { model: trimmed, shown: trimmed.map((l) => l.map((w) => proxyOf.get(w) ?? w)) };
+}
+
+// ---------------------------------------------------------------------------
+// Borrowed grammar (after Toivanen et al. 2012): take real clauses, keep
+// their function words and shape, put your words and their meaning
+// neighbours into the content slots.
+// ---------------------------------------------------------------------------
+function inputTag(m: MuseModel, w: string): Tag {
+  const t = m.lexicon[w];
+  if (t && SLOT.has(t)) return t;
+  const s = shapeOf(w);
+  return s === 'ly' ? 'ADV' : s === 'ing' || s === 'ed' ? 'V' : 'N';
+}
+
+function weighted<T>(items: T[], weight: (x: T) => number, rand: () => number): T | undefined {
+  let Z = 0;
+  const ws = items.map((x) => (Z += weight(x), weight(x)));
+  let r = rand() * Z;
+  for (let i = 0; i < items.length; i++) if ((r -= ws[i]) <= 0) return items[i];
+  return items[items.length - 1];
+}
+
+function generateTemplate(
+  m: MuseModel, inputs: string[], rand: () => number, field: Field,
+  neighbours: (tag: Tag, shape: string) => string[],
+): Candidate | null {
+  const roles: [number, number][] = [[4, 9], [3, 8], [2, 6]];
+  const picked: Skeleton[] = [];
+  for (const [lo, hi] of roles) {
+    const pool: typeof m.skels = [];
+    for (let k = 0; k < 40; k++) {
+      const s = m.skels[Math.floor(rand() * m.skels.length)];
+      if (s.n >= lo && s.n <= hi && !picked.includes(s.s)) pool.push(s);
+    }
+    const s = weighted(pool, (x) => (x.s.f ? 2 : 1) * Math.exp(3 * (x.v && field.vec ? cos(x.v, field.vec) : 0)), rand);
+    if (!s) return null;
+    picked.push(s.s);
+  }
+
+  const lines = picked.map((s) => [...s.t]);
+  const tags = new Map<string, Tag>();
+  const slots: { li: number; i: number; tag: Tag; shape: string }[] = [];
+  picked.forEach((s, li) => s.t.forEach((w, i) => {
+    if (SLOT.has(s.g[i]) && isContent(w)) slots.push({ li, i, tag: s.g[i], shape: shapeOf(w) });
+  }));
+  const filled = new Set<string>();
+  const changed = [0, 0, 0];
+  const usedWords = new Set<string>();
+
+  // your words first, spread across the lines
+  const order = inputs.filter(isContent).sort(() => rand() - 0.5);
+  for (const w of order) {
+    const tag = inputTag(m, w), shape = shapeOf(w);
+    const fits = slots.filter((s) => !filled.has(`${s.li}:${s.i}`) && s.tag === tag && s.shape === shape);
+    if (!fits.length) continue;
+    const least = Math.min(...fits.map((s) => changed[s.li]));
+    const choices = fits.filter((s) => changed[s.li] === least);
+    const s = choices[Math.floor(rand() * choices.length)];
+    lines[s.li][s.i] = w;
+    tags.set(w, tag);
+    filled.add(`${s.li}:${s.i}`);
+    changed[s.li]++;
+    usedWords.add(w);
+  }
+
+  // then let meaning leak into the rest
+  for (const s of slots) {
+    const key = `${s.li}:${s.i}`;
+    if (filled.has(key)) continue;
+    if (rand() > 0.5 && changed[s.li] > 0) continue;
+    const pool = neighbours(s.tag, s.shape).filter((w) => !usedWords.has(w));
+    if (!pool.length) continue;
+    const w = pool[Math.floor(rand() * Math.min(pool.length, 30))];
+    lines[s.li][s.i] = w;
+    tags.set(w, s.tag);
+    filled.add(key);
+    changed[s.li]++;
+    usedWords.add(w);
+  }
+  if (changed.some((c) => c === 0)) return null;
+  return { model: lines, shown: lines, tags };
 }
 
 // ---------------------------------------------------------------------------
@@ -212,7 +309,7 @@ function score(m: MuseModel, c: Candidate, inputs: string[], field: Field) {
   if (present.size < Math.min(3, inputs.length)) s -= 15;
 
   // legibility, judged on the model's own tokens (proxies, not your words)
-  const tagOf = (w: string): Tag => m.lexicon[w] ?? 'N';
+  const tagOf = (w: string): Tag => c.tags?.get(w) ?? m.lexicon[w] ?? 'N';
   const leg = legibility(m.json.legibility, legibilityFeatures(m.W, m.T, c.model, tagOf));
   s += 8 * leg;
   if (leg < CFG.minLegibility) s -= 10;
@@ -283,6 +380,21 @@ export function compose(m: MuseModel, rawWords: string[], seed: number): MusePoe
   const scored: { c: Candidate; s: number; leg: number; sense: number }[] = [];
   for (let i = 0; i < CFG.candidates; i++) {
     const c = generateOne(m, proxyOf, rand, field);
+    if (c) scored.push({ c, ...score(m, c, inputs, field) });
+  }
+  const near = new Map<string, string[]>();
+  const neighbours = (tag: Tag, shape: string) => {
+    const k = tag + ':' + shape;
+    if (!near.has(k)) {
+      const pool = m.byTagShape.get(k) ?? [];
+      near.set(k, field.vec
+        ? pool.map((w) => [w, cos(m.vecs.get(w)!, field.vec!)] as const).sort((a, b) => b[1] - a[1]).slice(0, 40).map(([w]) => w)
+        : pool.slice(0, 40));
+    }
+    return near.get(k)!;
+  };
+  for (let i = 0; i < CFG.templates; i++) {
+    const c = generateTemplate(m, inputs, rand, field, neighbours);
     if (c) scored.push({ c, ...score(m, c, inputs, field) });
   }
   scored.sort((a, b) => b.s - a.s);

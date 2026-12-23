@@ -10,7 +10,7 @@ import { centroid, cos, isContent, tokenize } from './muse-core.ts';
 import { museVectors } from './muse-build.ts';
 
 export type Note = { after: number; n: number; text: string; score: number };
-export type Annotated = { segments: string[]; notes: Note[] };
+export type Annotated = { segments: string[]; notes: Note[]; title: Note | null };
 
 const MIN_SCORE = 0.6; // below this the echo is too faint to be worth a margin
 
@@ -22,14 +22,14 @@ export function segment(html: string): string[] {
   return out;
 }
 
-/** The fragment body with a dagger after each annotated sentence. */
+/** The fragment body with each annotated sentence quietly wrapped (no visible mark). */
 export function annotate(a: Annotated): string {
   return a.segments
     .map((s, i) => {
       const k = a.notes.findIndex((n) => n.after === i);
       if (k < 0) return s;
       const body = s.trimEnd();
-      return `${body}<sup class="mg-mark" data-mg="${k}" tabindex="0" aria-label="margin note">†</sup>${s.slice(body.length)}`;
+      return `<span class="echo" data-mg="${k}">${body}</span>${s.slice(body.length)}`;
     })
     .join('');
 }
@@ -66,7 +66,19 @@ export function marginalia(): Map<string, Annotated> {
       used.add(p.n);
     }
     notes.sort((a, b) => a.after - b.after);
-    cache.set(f.slug, { segments, notes });
+
+    // the title carries the pensée closest to the fragment as a whole
+    let title: Note | null = null;
+    const fv = centroid(vecs, words(f.body ?? ''));
+    if (fv) {
+      for (const p of pv) {
+        if (used.has(p.n)) continue;
+        const score = cos(fv, p.v!);
+        if (!title || score > title.score) title = { after: -1, n: p.n, text: p.text, score };
+      }
+      if (title) used.add(title.n);
+    }
+    cache.set(f.slug, { segments, notes, title });
   }
   return cache;
 }

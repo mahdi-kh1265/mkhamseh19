@@ -1,16 +1,17 @@
 ---
 // The sky over Minneapolis, quietly: tonight's moon in the nav bar, and the
-// city's current weather drifting over the page. No explanation anywhere.
-// ?weather=snow|rain|fog|storm|clear and ?moon=full to peek.
+// city's current weather over the page. No explanation anywhere.
+// Peek with ?weather=snow|rain|fog|storm|cloudy|clear, ?cold, ?moon=full.
 ---
 
 <canvas id="sky-weather" aria-hidden="true"></canvas>
 
 <script>
+  const params = new URLSearchParams(location.search);
+
   // ---------------------------------------------------------------- moon
   const P = 29.530588853;
   const REF = Date.UTC(2000, 0, 6, 18, 14) / 864e5; // a known new moon
-  const params = new URLSearchParams(location.search);
 
   function moonNow() {
     const days = Date.now() / 864e5 - REF;
@@ -21,20 +22,60 @@
     const names = ['new moon', 'waxing crescent', 'first quarter', 'waxing gibbous', 'full moon', 'waning gibbous', 'last quarter', 'waning crescent'];
     const name = names[Math.round((age / P) * 8) % 8];
     const toFull = ((P / 2 - age) + P) % P;
-    return { age, phi, illum, name, toFull, waxing: age < P / 2 };
+    return { phi, illum, name, toFull, waxing: age < P / 2 };
   }
 
+  // A small, honest moon: the near side's maria roughly where they are,
+  // a few bright craters (Tycho with its rays, Copernicus, Kepler),
+  // limb darkening, and the night side in faint earthshine.
   function moonSVG(m: ReturnType<typeof moonNow>) {
-    const r = 7;
+    const r = 14;
     const k = Math.cos(m.phi);
     const rx = (r * Math.abs(k)).toFixed(3);
-    // lit side: right while waxing, left while waning; terminator is a half-ellipse
-    const outer = m.waxing ? 1 : 0;
+    const outer = m.waxing ? 0 : 1;
     const inner = m.waxing ? (k > 0 ? 0 : 1) : (k > 0 ? 1 : 0);
-    const lit = m.illum < 0.01 ? '' :
-      m.illum > 0.99 ? `<circle r="${r}" class="moon-lit"/>` :
-      `<path class="moon-lit" d="M0,${-r} A${r},${r} 0 0 ${outer} 0,${r} A${rx},${r} 0 0 ${inner} 0,${-r}Z"/>`;
-    return `<svg viewBox="-9 -9 18 18" width="18" height="18"><circle r="${r}" class="moon-dark"/>${lit}</svg>`;
+    const shadow =
+      m.illum > 0.985 ? '' :
+      m.illum < 0.015 ? `<circle r="${r + 1}" class="moon-shade"/>` :
+      `<path class="moon-shade" d="M0,${-r - 1} A${r + 1},${r + 1} 0 0 ${outer} 0,${r + 1} A${rx},${r + 1} 0 0 ${inner} 0,${-r - 1}Z"/>`;
+    return `
+<svg viewBox="-16 -16 32 32" width="36" height="36" role="img" aria-label="${m.name}">
+  <defs>
+    <radialGradient id="mg-limb" cx="45%" cy="42%" r="60%">
+      <stop offset="0" stop-color="#f4efe0"/><stop offset=".75" stop-color="#ddd5c0"/><stop offset="1" stop-color="#a9a18e"/>
+    </radialGradient>
+    <filter id="mg-soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation=".9"/></filter>
+    <filter id="mg-grain"><feTurbulence type="fractalNoise" baseFrequency="1.6" numOctaves="2" seed="7"/><feColorMatrix values="0 0 0 0 .3  0 0 0 0 .28  0 0 0 0 .24  0 0 0 .35 0"/><feComposite in2="SourceGraphic" operator="in"/></filter>
+    <clipPath id="mg-disc"><circle r="${r}"/></clipPath>
+  </defs>
+  <g clip-path="url(#mg-disc)">
+    <circle r="${r}" fill="url(#mg-limb)"/>
+    <g class="moon-maria" filter="url(#mg-soft)">
+      <ellipse cx="-4.5" cy="-5" rx="5" ry="3.6"/>
+      <ellipse cx="2.2" cy="-5.2" rx="3" ry="2.6"/>
+      <ellipse cx="4.6" cy="-0.6" rx="3.6" ry="3"/>
+      <ellipse cx="9.2" cy="-3.2" rx="1.9" ry="1.5"/>
+      <ellipse cx="9" cy="2.6" rx="2" ry="3"/>
+      <ellipse cx="-9" cy="0" rx="3.4" ry="6.4"/>
+      <ellipse cx="-3" cy="4.4" rx="3.2" ry="2.4"/>
+      <ellipse cx="2" cy="4" rx="2.4" ry="1.8"/>
+      <ellipse cx="-6.5" cy="7.2" rx="2" ry="1.2"/>
+    </g>
+    <g class="moon-rays">
+      <path d="M-1.6,8.6 L-7,13 M-1.6,8.6 L4,14 M-1.6,8.6 L-1,15 M-1.6,8.6 L-10,4 M-1.6,8.6 L6,3"/>
+    </g>
+    <g class="moon-craters">
+      <circle cx="-1.6" cy="8.6" r=".9"/>
+      <circle cx="-4.8" cy="-0.6" r=".7"/>
+      <circle cx="-8.6" cy="-1" r=".5"/>
+      <circle cx="1" cy="-10.2" r=".55"/>
+      <circle cx="-10.5" cy="-6" r=".45"/>
+    </g>
+    <rect x="-16" y="-16" width="32" height="32" filter="url(#mg-grain)"/>
+    ${shadow}
+  </g>
+  <circle r="${r}" class="moon-rim"/>
+</svg>`;
   }
 
   const nav = document.querySelector('.top-nav');
@@ -45,44 +86,51 @@
     el.className = 'moon' + (full ? ' moon-full' : '');
     el.innerHTML = moonSVG(m);
     const pct = Math.round(m.illum * 100);
-    const when = full ? 'tonight' : `in ${Math.round(m.toFull)} day${Math.round(m.toFull) === 1 ? '' : 's'}`;
-    el.title = `${m.name} · ${pct}% · full ${when}`;
+    const days = Math.round(m.toFull);
+    el.title = `${m.name} · ${pct}% lit · ${full ? 'full tonight' : `full in ${days} day${days === 1 ? '' : 's'}`}`;
     if (full) (el as HTMLAnchorElement).href = '/muse?moon';
     nav.appendChild(el);
   }
 
   // ---------------------------------------------------------------- weather
-  type Kind = 'snow' | 'rain' | 'fog' | 'storm' | 'clear';
+  type Kind = 'snow' | 'rain' | 'fog' | 'storm' | 'cloudy' | 'clear';
+  type Sky = { kind: Kind; wind: number; temp: number; day: boolean };
 
   function kindOf(code: number): Kind {
-    if ([45, 48].includes(code)) return 'fog';
+    if (code === 45 || code === 48) return 'fog';
     if ((code >= 71 && code <= 77) || code === 85 || code === 86) return 'snow';
     if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return 'rain';
     if (code >= 95) return 'storm';
+    if (code === 2 || code === 3) return 'cloudy';
     return 'clear';
   }
 
-  async function weather(): Promise<Kind> {
-    const forced = params.get('weather') as Kind | null;
-    if (forced) return forced;
+  async function weather(): Promise<Sky> {
+    let sky: Sky = { kind: 'clear', wind: 8, temp: 5, day: true };
     try {
-      const hit = JSON.parse(sessionStorage.getItem('mpls-weather') ?? 'null');
-      if (hit && Date.now() - hit.t < 20 * 60 * 1000) return hit.k;
-      const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=44.98&longitude=-93.27&current=weather_code');
-      const j = await r.json();
-      const k = kindOf(Number(j?.current?.weather_code ?? 0));
-      sessionStorage.setItem('mpls-weather', JSON.stringify({ t: Date.now(), k }));
-      return k;
-    } catch {
-      return 'clear';
-    }
+      const hit = JSON.parse(sessionStorage.getItem('mpls-sky') ?? 'null');
+      if (hit && Date.now() - hit.t < 20 * 60 * 1000) sky = hit.sky;
+      else {
+        const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=44.98&longitude=-93.27&current=weather_code,temperature_2m,wind_speed_10m,is_day');
+        const c = (await r.json())?.current ?? {};
+        sky = { kind: kindOf(Number(c.weather_code ?? 0)), wind: Number(c.wind_speed_10m ?? 8), temp: Number(c.temperature_2m ?? 5), day: c.is_day !== 0 };
+        sessionStorage.setItem('mpls-sky', JSON.stringify({ t: Date.now(), sky }));
+      }
+    } catch {}
+    const forced = params.get('weather') as Kind | null;
+    if (forced) sky.kind = forced;
+    if (params.has('cold')) sky.temp = -20;
+    return sky;
   }
 
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  weather().then((k) => {
-    document.documentElement.dataset.weather = k;
-    if (k === 'clear' || k === 'fog' || still) return; // fog is pure CSS
+  weather().then((sky) => {
+    const root = document.documentElement;
+    root.dataset.weather = sky.kind;
+    if (sky.temp <= -12) root.dataset.cold = '';
+    if (still) return;
+
     const c = document.getElementById('sky-weather') as HTMLCanvasElement;
     const ctx = c.getContext('2d')!;
     let W = 0, H = 0;
@@ -95,45 +143,87 @@
     size();
     addEventListener('resize', size);
 
-    const snow = k === 'snow';
-    const n = snow ? 70 : 90;
-    const parts = Array.from({ length: n }, () => ({
-      x: Math.random() * W, y: Math.random() * H,
-      s: snow ? 0.4 + Math.random() * 0.9 : 7 + Math.random() * 6,
-      r: snow ? 0.8 + Math.random() * 1.8 : 0,
-      w: Math.random() * Math.PI * 2,
+    const night = () => root.classList.contains('night');
+    const ink = (v: string) => getComputedStyle(root).getPropertyValue(v).trim() || '#888';
+    let muted = ink('--muted'), rule = ink('--rule');
+    setInterval(() => { muted = ink('--muted'); rule = ink('--rule'); }, 5000);
+
+    const drift = Math.min(sky.wind, 50) / 50; // 0..1
+    const rnd = Math.random;
+    const snow = sky.kind === 'snow', wet = sky.kind === 'rain' || sky.kind === 'storm';
+
+    const flakes = (snow || wet ? Array.from({ length: snow ? 80 : 100 }) : []).map(() => ({
+      x: rnd() * W, y: rnd() * H, s: snow ? 0.4 + rnd() * 0.9 : 7 + rnd() * 6, r: 0.8 + rnd() * 1.8, w: rnd() * 6.3,
     }));
-    const ink = () => getComputedStyle(document.documentElement).getPropertyValue(snow ? '--muted' : '--rule').trim() || '#888';
-    let color = ink();
-    let flash = 0;
+    const clouds = (sky.kind === 'cloudy' || sky.kind === 'storm' || wet ? Array.from({ length: 5 }) : []).map(() => ({
+      x: rnd() * W * 1.4 - W * 0.2, y: rnd() * H, rx: 220 + rnd() * 260, ry: 70 + rnd() * 80, v: 0.05 + rnd() * 0.1,
+    }));
+    const stars = (sky.kind === 'clear' ? Array.from({ length: 70 }) : []).map(() => ({
+      x: rnd() * W, y: rnd() * H * 0.9, r: 0.4 + rnd() * 0.9, p: rnd() * 6.3, f: 0.3 + rnd() * 1.2,
+    }));
+    const motes = (sky.kind === 'clear' ? Array.from({ length: 18 }) : []).map(() => ({
+      x: rnd() * W, y: rnd() * H, v: 0.08 + rnd() * 0.15, p: rnd() * 6.3,
+    }));
+    let flash = 0, t = 0;
 
     const frame = () => {
+      t += 1;
       ctx.clearRect(0, 0, W, H);
-      ctx.fillStyle = color;
-      ctx.strokeStyle = color;
+
+      // overcast: slow soft shadows crossing the page
+      for (const cl of clouds) {
+        cl.x += cl.v * (0.5 + drift * 2);
+        if (cl.x - cl.rx > W) cl.x = -cl.rx;
+        const g = ctx.createRadialGradient(cl.x, cl.y, 0, cl.x, cl.y, cl.rx);
+        g.addColorStop(0, night() ? 'rgba(120,130,150,0.06)' : 'rgba(80,70,55,0.05)');
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.ellipse(cl.x, cl.y, cl.rx, cl.ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // clear: stars by night, a few drifting motes by day
+      if (night()) {
+        for (const s of stars) {
+          ctx.globalAlpha = 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(s.p + t * 0.02 * s.f));
+          ctx.fillStyle = '#e8e0c8';
+          ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.3); ctx.fill();
+        }
+      } else {
+        for (const mo of motes) {
+          mo.y -= mo.v; mo.x += Math.sin(mo.p + t * 0.01) * 0.2 + drift * 0.3;
+          if (mo.y < -5) { mo.y = H + 5; mo.x = rnd() * W; }
+          if (mo.x > W + 5) mo.x = -5;
+          ctx.globalAlpha = 0.25;
+          ctx.fillStyle = muted;
+          ctx.beginPath(); ctx.arc(mo.x, mo.y, 1, 0, 6.3); ctx.fill();
+        }
+      }
+
+      // snow and rain
       ctx.globalAlpha = snow ? 0.45 : 0.35;
+      ctx.fillStyle = muted;
+      ctx.strokeStyle = night() ? muted : rule;
       ctx.lineWidth = 1;
-      for (const p of parts) {
+      for (const p of flakes) {
         if (snow) {
           p.w += 0.01;
-          p.x += Math.sin(p.w) * 0.3;
+          p.x += Math.sin(p.w) * 0.3 + drift * 0.9;
           p.y += p.s;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.3); ctx.fill();
         } else {
-          p.y += p.s;
-          p.x -= p.s * 0.12;
-          ctx.beginPath();
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x + p.s * 0.18, p.y - p.s * 1.4);
-          ctx.stroke();
+          const slant = 0.1 + drift * 0.35;
+          p.y += p.s; p.x -= p.s * slant;
+          ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + p.s * slant * 1.4, p.y - p.s * 1.4); ctx.stroke();
         }
-        if (p.y > H + 10) { p.y = -10; p.x = Math.random() * (W + 60); }
+        if (p.y > H + 10) { p.y = -10; p.x = rnd() * (W + 80); }
+        if (p.x > W + 20) p.x = -10;
         if (p.x < -20) p.x = W + 10;
       }
-      if (k === 'storm') {
-        if (flash <= 0 && Math.random() < 0.0015) flash = 1;
+
+      if (sky.kind === 'storm') {
+        if (flash <= 0 && rnd() < 0.0015) flash = 1;
         if (flash > 0) {
           ctx.globalAlpha = flash * 0.18;
           ctx.fillStyle = '#fff';
@@ -141,9 +231,9 @@
           flash -= 0.06;
         }
       }
+      ctx.globalAlpha = 1;
       requestAnimationFrame(frame);
     };
-    setInterval(() => (color = ink()), 5000);
     frame();
   });
 </script>

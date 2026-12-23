@@ -28,16 +28,17 @@ const { fragment, prevSlug, prevTitle, nextSlug, nextTitle } = Astro.props;
 const ann = marginalia().get(fragment.slug);
 const notes = ann?.notes ?? [];
 const body = ann && notes.length ? annotate(ann) : fragment.body;
+const titleNote = ann?.title ?? null;
 ---
 
 <BaseLayout title={`${fragment.title} — Mahdi Khamseh`}>
   <div class="fragment-header">
-    <h1 class="fragment-title">{fragment.title}</h1>
+    <h1 class:list={['fragment-title', { echo: titleNote }]} data-mg={titleNote ? 't' : undefined}>{fragment.title}</h1>
     {fragment.subtitle && <p class="fragment-subtitle">{fragment.subtitle}</p>}
     <p class="fragment-meta">{fragment.date}</p>
   </div>
 
-  <div class:list={['fragment-body', { 'has-margin': notes.length > 0 }]}>
+  <div class="fragment-body">
     {fragment.image && (
       <img src={fragment.image} alt={fragment.alt || ''} />
     )}
@@ -48,17 +49,15 @@ const body = ann && notes.length ? annotate(ann) : fragment.body;
         <p set:html={body} />
       )
     )}
-    {notes.length > 0 && (
-      <aside class="margin" aria-label="marginalia">
-        {notes.map((n, k) => (
-          <p class="mg-note" data-mg={k}>
-            {n.text}
-            <span class="mg-cite">— Pascal, {n.n}</span>
-          </p>
-        ))}
-      </aside>
-    )}
   </div>
+
+  <div class="echo-notes" hidden>
+    {notes.map((n, k) => (
+      <p data-mg={k}>{n.text}<span class="mg-cite">— Pascal, {n.n}</span></p>
+    ))}
+    {titleNote && <p data-mg="t">{titleNote.text}<span class="mg-cite">— Pascal, {titleNote.n}</span></p>}
+  </div>
+  <div class="whisper" aria-live="polite"></div>
 
   <FragmentNav
     prevSlug={prevSlug}
@@ -67,35 +66,44 @@ const body = ann && notes.length ? annotate(ann) : fragment.body;
     nextTitle={nextTitle}
   />
   <script>
-    // wide screens: each note sits level with its dagger. Narrow: tap a dagger to open its note.
-    const body = document.querySelector<HTMLElement>('.fragment-body.has-margin');
-    if (body) {
-      const notes = [...body.querySelectorAll<HTMLElement>('.mg-note')];
-      const marks = [...body.querySelectorAll<HTMLElement>('.mg-mark')];
-      const place = () => {
-        let floor = 0;
-        notes.forEach((n) => {
-          const m = marks.find((x) => x.dataset.mg === n.dataset.mg);
-          if (!m) return;
-          const top = Math.max(m.offsetTop - 4, floor);
-          n.style.top = `${top}px`;
-          floor = top + n.offsetHeight + 16;
-        });
-      };
-      place();
-      addEventListener('resize', place);
-      const toggle = (m: HTMLElement) => {
-        const n = notes.find((x) => x.dataset.mg === m.dataset.mg);
-        n?.classList.toggle('open');
-        m.classList.toggle('open');
-      };
-      marks.forEach((m) => {
-        m.addEventListener('click', () => toggle(m));
-        m.addEventListener('keydown', (e) => { if (e.key === 'Enter') toggle(m); });
-        const n = notes.find((x) => x.dataset.mg === m.dataset.mg);
-        m.addEventListener('mouseenter', () => n?.classList.add('lit'));
-        m.addEventListener('mouseleave', () => n?.classList.remove('lit'));
+    // hover (or tap) a sentence — or the title — and something answers it
+    const whisper = document.querySelector<HTMLElement>('.whisper');
+    const notes = new Map(
+      [...document.querySelectorAll<HTMLElement>('.echo-notes p')].map((p) => [p.dataset.mg!, p.innerHTML]),
+    );
+    let pinned: HTMLElement | null = null;
+    let hideTimer = 0;
+
+    // the note surfaces just under the pointer, below the line being read
+    const show = (el: HTMLElement, e: MouseEvent) => {
+      const html = notes.get(el.dataset.mg!);
+      if (!whisper || !html) return;
+      clearTimeout(hideTimer);
+      if (!whisper.classList.contains('on') || whisper.dataset.for !== el.dataset.mg) {
+        whisper.innerHTML = html;
+        whisper.dataset.for = el.dataset.mg;
+        const host = (whisper.offsetParent as HTMLElement | null)?.getBoundingClientRect() ?? { left: 0, top: 0 };
+        const width = Math.min(300, innerWidth - 32);
+        const lineH = parseFloat(getComputedStyle(el).lineHeight) || 26;
+        let left = e.clientX - host.left - 40;
+        left = Math.max(0, Math.min(left, innerWidth - host.left - width - 16));
+        whisper.style.width = `${width}px`;
+        whisper.style.left = `${left}px`;
+        whisper.style.top = `${e.clientY - host.top + lineH * 0.9}px`;
+      }
+      whisper.classList.add('on');
+    };
+    const hide = () => {
+      hideTimer = window.setTimeout(() => whisper?.classList.remove('on'), 350);
+    };
+
+    document.querySelectorAll<HTMLElement>('.echo').forEach((el) => {
+      el.addEventListener('mouseenter', (e) => show(el, e));
+      el.addEventListener('mouseleave', () => { if (pinned !== el) hide(); });
+      el.addEventListener('click', (e) => {
+        if (pinned === el) { pinned = null; hide(); }
+        else { pinned = el; whisper?.classList.remove('on'); show(el, e); }
       });
-    }
+    });
   </script>
 </BaseLayout>

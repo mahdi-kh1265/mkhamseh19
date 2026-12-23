@@ -9,9 +9,10 @@ import { fragments } from '../data/fragments.ts';
 import {
   COPY_WINDOW, STOP, TAG_PARAMS, Ngram, addCooc, addSeq, centroid, coherence, emptyCounts, isContent, isWord,
   legibilityFeatures, mergeCooc, mergeCounts, mulberry32, tokenize, unpackVectors,
-  type Cooc, type Legibility, type MuseModelJSON, type NgramCounts, type Tag,
+  type Cooc, type Legibility, type MuseModelJSON, type NgramCounts, type Skeleton, type Tag,
 } from './muse-core.ts';
 import { buildVectors } from './muse-vectors.ts';
+import pensees from '../data/pensees.json' with { type: 'json' };
 import { LexiconBuilder, tagSentence } from './muse-tag.ts';
 
 const FRAG_WEIGHT = 6; // your own voice counts this many times over
@@ -126,6 +127,29 @@ function calibrate(sents: Tagged[], books: Books | null) {
   return L;
 }
 
+// --- skeletons: real clauses to borrow grammar from ---------------------------
+const SLOT = new Set<Tag>(['N', 'V', 'ADJ', 'ADV']);
+const ENDS = new Set<Tag>(['N', 'V', 'ADJ', 'ADV', 'PRO']);
+
+function clauses(s: Tagged): Skeleton[] {
+  const out: Skeleton[] = [];
+  let t: string[] = [], g: Tag[] = [];
+  const flush = () => {
+    const words = t.filter(isWord).length;
+    const slots = g.filter((x, i) => SLOT.has(x) && !STOP.has(t[i].toLowerCase())).length;
+    if (words >= 2 && words <= 10 && slots >= 1 && ENDS.has(g[g.length - 1]) && !STOP.has(t[t.length - 1].toLowerCase())) {
+      out.push({ t, g, f: 1 });
+    }
+    t = []; g = [];
+  };
+  s.toks.forEach((tok, i) => {
+    if (s.tags[i] === ',' || tok === '?') { flush(); return; }
+    t.push(tok); g.push(s.tags[i]);
+  });
+  flush();
+  return out;
+}
+
 let cached: MuseModelJSON | null = null;
 
 export function buildMuseModel(): MuseModelJSON {
@@ -173,7 +197,16 @@ export function buildMuseModel(): MuseModelJSON {
   const std = Math.sqrt(cs.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(cs.length, 1)) || 0.1;
   console.log(`[muse] ${vectors.words.length} word vectors; sense band ${mean.toFixed(3)} ± ${std.toFixed(3)}`);
 
+  const skeletons: Skeleton[] = sents.flatMap(clauses);
+  for (const p of pensees as { text: string }[]) {
+    for (const toks of tokenize(p.text)) {
+      for (const c of clauses({ toks, tags: tagSentence(toks) })) skeletons.push({ ...c, f: 0 });
+    }
+  }
+  console.log(`[muse] ${skeletons.length} skeleton clauses`);
+
   cached = {
+    skeletons,
     vectors,
     sense: { mean, std },
     words: m.words,

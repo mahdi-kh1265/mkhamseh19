@@ -315,9 +315,13 @@ export type MuseModelJSON = {
   legibility: Legibility;
   params: { a2: number; a1: number; b: number };
   vectors: VectorsJSON;
+  skeletons: Skeleton[];
   sense: { mean: number; std: number };
   sources: string[];
 };
+
+/** A real clause whose grammar the template engine borrows. f: 1 = from your fragments. */
+export type Skeleton = { t: string[]; g: Tag[]; f: 0 | 1 };
 
 export const COPY_WINDOW = 5;
 export const TAG_PARAMS = { a2: 0.8, a1: 1.0, b: 0.5 };

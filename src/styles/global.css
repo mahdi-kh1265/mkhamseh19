@@ -265,26 +265,49 @@ input[type="text"]:focus {
   background: none;
 }
 
-.moon-dark {
-  fill: var(--rule);
-  opacity: 0.55;
+.moon svg {
+  display: block;
 }
 
-.moon-lit {
-  fill: var(--muted);
+.moon-maria ellipse {
+  fill: #7d7666;
+  opacity: 0.72;
 }
 
-html.night .moon-lit {
-  fill: #e8e0c8;
+.moon-craters circle {
+  fill: #fbf8ee;
+  opacity: 0.9;
+}
+
+.moon-rays path {
+  stroke: #fbf8ee;
+  stroke-width: 0.35;
+  opacity: 0.35;
+}
+
+.moon-shade {
+  fill: #11131a;
+  opacity: 0.86;
+  filter: blur(0.6px);
+}
+
+.moon-rim {
+  fill: none;
+  stroke: var(--rule);
+  stroke-width: 0.5;
+}
+
+html.night .moon-rim {
+  stroke: none;
 }
 
 .moon-full svg {
-  filter: drop-shadow(0 0 4px rgba(240, 230, 200, 0.7));
+  filter: drop-shadow(0 0 4px rgba(240, 230, 200, 0.6));
   animation: moon-pulse 5s ease-in-out infinite;
 }
 
 @keyframes moon-pulse {
-  50% { filter: drop-shadow(0 0 9px rgba(240, 230, 200, 0.95)); }
+  50% { filter: drop-shadow(0 0 10px rgba(240, 230, 200, 0.9)); }
 }
 
 /* --- Weather (Minneapolis, live) --- */
@@ -312,6 +335,25 @@ html[data-weather="fog"] body::after {
 
 @keyframes fog-drift {
   50% { opacity: 0.6; }
+}
+
+/* deep cold: frost creeping in at the corners */
+html[data-cold] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  background:
+    radial-gradient(circle at 0 0, rgba(225, 238, 255, 0.35), transparent 22%),
+    radial-gradient(circle at 100% 0, rgba(225, 238, 255, 0.28), transparent 18%),
+    radial-gradient(circle at 0 100%, rgba(225, 238, 255, 0.28), transparent 20%),
+    radial-gradient(circle at 100% 100%, rgba(225, 238, 255, 0.35), transparent 24%);
+  mix-blend-mode: screen;
+}
+
+html.night[data-cold] body::before {
+  opacity: 0.5;
 }
 
 /* --- Layout (main content) --- */
@@ -494,82 +536,48 @@ html[data-weather="fog"] body::after {
   margin: 1em 0;
 }
 
-/* --- Marginalia --- */
+/* --- Marginalia (whispers on hover) --- */
 
-.fragment-body.has-margin {
+main.main-content {
   position: relative;
 }
 
-.mg-mark {
+.echo {
+  cursor: default;
+  transition: color 0.8s ease;
+}
+
+.echo:hover {
   color: var(--muted);
-  font-size: 0.7em;
-  margin-left: 2px;
-  cursor: pointer;
-  user-select: none;
 }
 
-.mg-mark:hover,
-.mg-mark.open {
-  color: var(--text);
-}
-
-.mg-note {
+.whisper {
+  position: absolute;
+  z-index: 6;
+  padding: 10px 14px;
+  border-left: 1px solid var(--rule);
+  background: var(--bg);
   font-size: 13px;
   line-height: 1.5;
   font-style: italic;
   color: var(--muted);
-  transition: opacity 0.6s ease, color 0.6s ease;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 0.7s ease, transform 0.7s ease;
+  pointer-events: none;
+}
+
+.whisper.on {
+  opacity: 1;
+  transform: none;
 }
 
 .mg-cite {
   display: block;
-  margin-top: 0.3em;
+  margin-top: 0.4em;
   font-style: normal;
   font-size: 11px;
   letter-spacing: 0.04em;
-}
-
-@media (min-width: 1000px) {
-  .fragment-body.has-margin .poem,
-  .fragment-body.has-margin > p {
-    max-width: 640px;
-  }
-
-  .margin {
-    position: absolute;
-    top: 0;
-    left: 680px;
-    width: 230px;
-  }
-
-  .mg-note {
-    position: absolute;
-    left: 0;
-    width: 100%;
-    margin: 0;
-    padding-left: 12px;
-    border-left: 1px solid var(--rule);
-    opacity: 0.55;
-  }
-
-  .mg-note.lit,
-  .mg-note:hover {
-    opacity: 1;
-    color: var(--text);
-  }
-}
-
-@media (max-width: 999px) {
-  .mg-note {
-    display: none;
-    margin: 1em 0 0;
-    padding-left: 12px;
-    border-left: 1px solid var(--rule);
-  }
-
-  .mg-note.open {
-    display: block;
-  }
 }
 
 /* --- Fragment navigation (old-web buttons) --- */
