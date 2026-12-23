@@ -7,6 +7,6 @@
  * local: serve from /public/models/<id> instead (for testing on this machine)
  */
 export const museLM = {
-  id: '',
+  id: 'mahdikh1265/muse-lm',
   local: false,
 };

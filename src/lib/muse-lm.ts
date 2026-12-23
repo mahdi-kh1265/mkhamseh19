@@ -42,19 +42,25 @@ export async function writeDrafts(words: string[], n = 4): Promise<string[][]> {
   const ws = words.map((w) => w.trim().toLowerCase().split(/\s+/)[0]?.replace(/[^a-zà-ÿ'-]/g, '') ?? '')
     .filter((w) => w && !FUNCTION.has(w));
   const prompt = 'words: ' + ws.join(', ') + '\n---\n';
-  const inputs = tok(prompt);
+  // n copies of the same prompt in one batch: n independent drafts
+  const inputs = tok(Array(n).fill(prompt));
   const out = await model.generate({
     ...inputs,
-    max_new_tokens: 44,
+    max_new_tokens: 56,
     do_sample: true,
     temperature: 0.85,
     top_p: 0.92,
     repetition_penalty: 1.15,
-    num_return_sequences: n,
   });
-  const texts: string[] = tok.batch_decode(out, { skip_special_tokens: true });
+  // keep the end-of-text marker: in a batch, drafts that finish early go on
+  // producing filler after it until the longest one is done
+  const eos: string = tok.eos_token ?? '<|endoftext|>';
+  const texts: string[] = tok.batch_decode(out, { skip_special_tokens: false });
   return texts
     .map((t) => t.split('\n---\n').slice(1).join('\n'))
-    .map((t) => t.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 3))
-    .filter((ls) => ls.length === 3 && ls.every((l) => l.split(/\s+/).length <= 12));
+    .filter((t) => t.includes(eos)) // finished on its own, not cut off mid-word
+    .map((t) => t.split(eos)[0])
+    .map((t) => t.replace(/<\|[^|]*\|>/g, '').replace(/["“”()]/g, ''))
+    .map((t) => t.split('\n').map((l) => l.trim().replace(/[\s,;:]+$/, '')).filter(Boolean).slice(0, 3))
+    .filter((ls) => ls.length === 3 && ls.every((l) => l.split(/\s+/).length <= 16) && !/\d/.test(ls.join(' ')));
 }

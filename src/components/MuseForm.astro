@@ -43,7 +43,7 @@
   const stampEl = out.querySelector('.muse-stamp') as HTMLElement;
   const noteEl = document.getElementById('muse-waking') as HTMLElement;
 
-  type Shown = { lines: string[]; legibility: number | null; sense: number | null; sound?: number | null };
+  type Shown = { lines: string[]; legibility: number | null; sense: number | null; sound?: number | null; used?: number; of?: number };
 
   function show(poem: Shown, seed: number, deep: boolean) {
     poemEl.replaceChildren();
@@ -61,7 +61,7 @@
     const leg = poem.legibility === null ? '' : ` · human ${poem.legibility.toFixed(2)}`;
     const sense = poem.sense === null ? '' : ` · sense ${poem.sense.toFixed(2)}`;
     const sound = poem.sound == null ? '' : ` · sound ${poem.sound.toFixed(2)}`;
-    stampEl.textContent = `poem no. ${no} · ${time}${deep ? ' · the deep muse' : ''}${leg}${sense}${sound}`;
+    stampEl.textContent = `poem no. ${no} · ${time}${deep ? ` · the deep muse · ${poem.used} of your ${poem.of} words` : ''}${leg}${sense}${sound}`;
     stampEl.style.animationDelay = `${0.2 + poem.lines.length * 0.9}s`;
   }
 
@@ -71,14 +71,26 @@
     return i === 2 ? x.replace(/[,;:]+$/, '') : x;
   };
 
-  /** the small model writes drafts; the muse's own judge picks one */
+  /** the small model writes drafts; the muse picks one */
   async function deep(words: string[], seed: number): Promise<boolean> {
     if (!model) return false;
-    const drafts = await writeDrafts(words, 4);
-    const scored = drafts.map((d) => scoreLines(model!, words, d)).sort((a, b) => b.s - a.s);
+    const m = model;
+    let drafts = await writeDrafts(words, 6);
+    if (!drafts.length) drafts = await writeDrafts(words, 6); // one more try
+    // never hand back a line of yours: drop any draft sharing five words in a row with the fragments
+    const copies = (ls: string[]) => {
+      const w = ls.join(' ').toLowerCase().match(/[a-zà-ÿ']+/g) ?? [];
+      for (let i = 0; i + 5 <= w.length; i++) if (m.copy.has(w.slice(i, i + 5).join(' '))) return true;
+      return false;
+    };
+    const scored = drafts
+      .filter((d) => !copies(d))
+      .map((d) => scoreLines(m, words, d))
+      // most of your words first, then what reads best
+      .sort((a, b) => (b.c.placed?.size ?? 0) - (a.c.placed?.size ?? 0) || b.s - a.s);
     const best = scored[0];
-    if (!best || (best.c.placed?.size ?? 0) < Math.min(2, words.filter(Boolean).length)) return false;
-    show({ lines: best.c.shown.map((t, i) => render(t.join(' ').replace(/ ([,.;:!?])/g, '$1'), i)), legibility: best.leg, sense: best.sense, sound: best.sound }, seed, true);
+    if (!best || !best.c.placed?.size) return false;
+    show({ lines: best.c.shown.map((t, i) => render(t.join(' ').replace(/ ([,.;:!?])/g, '$1').replace(/ ' /g, "'"), i)), legibility: null, sense: null, sound: null, used: best.c.placed.size, of: words.filter((w) => w.trim()).length }, seed, true);
     return true;
   }
 
@@ -114,7 +126,7 @@
       stampEl.textContent = 'writing…';
       out.hidden = false;
       poemEl.style.opacity = '0.35';
-      const ok = await deep(words, seed).catch(() => false);
+      const ok = await deep(words, seed).catch((e) => (console.warn('[muse]', e), false));
       poemEl.style.opacity = '';
       if (mine !== ticket) return;
       if (ok) return;
@@ -126,7 +138,7 @@
     if (lmState === 'off') {
       wake(async () => {
         if (mine !== ticket) { noteEl.hidden = true; return; }
-        const ok = await deep(words, seed).catch(() => false);
+        const ok = await deep(words, seed).catch((e) => (console.warn('[muse]', e), false));
         noteEl.hidden = true;
       });
     }
