@@ -67,9 +67,10 @@ export function hydrate(json: MuseModelJSON): MuseModel {
   for (const w of vecs.keys()) {
     const t = json.lexicon[w];
     if (!t || !SLOT.has(t)) continue;
-    const k = t + ':' + shapeOf(w);
-    if (!byTagShape.has(k)) byTagShape.set(k, []);
-    byTagShape.get(k)!.push(w);
+    for (const k of [t + ':' + shapeOf(w), t + ':*']) {
+      if (!byTagShape.has(k)) byTagShape.set(k, []);
+      byTagShape.get(k)!.push(w);
+    }
   }
   return {
     next,
@@ -154,7 +155,78 @@ function assignProxies(m: MuseModel, words: string[], rand: () => number) {
 // ---------------------------------------------------------------------------
 // Generation
 // ---------------------------------------------------------------------------
-type Candidate = { model: string[][]; shown: string[][]; tags?: Map<string, Tag> };
+type Candidate = {
+  model: string[][]; shown: string[][]; tags?: Map<string, Tag>;
+  placed?: Set<string>; // inputs that made it in (perhaps re-inflected)
+  fit?: number; // how well the new words suit the slots they took (0..1)
+};
+
+// ---------------------------------------------------------------------------
+// Inflection: fit a word to the form its slot needs
+// ---------------------------------------------------------------------------
+const VF = ['VB', 'VBZ', 'VBD', 'VBG', 'VBN'];
+const AUX = new Set(['have', 'has', 'had', 'having', 'be', 'is', 'are', 'was', 'were', 'been', 'being', 'am', "'s", 'get', 'got']);
+
+/** Number for a noun the muse has never seen, from spelling (alias, glass, crisis are singular). */
+function guessNoun(w: string): { sing: string; pl: string; form: string } | null {
+  if (!/^[a-z]{3,}$/.test(w)) return null;
+  if (/(ss|us|is|as|os|ics)$/.test(w)) return { sing: w, pl: w + 'es', form: 'NN' };
+  if (/ies$/.test(w)) return { sing: w.slice(0, -3) + 'y', pl: w, form: 'NNS' };
+  if (/(ches|shes|xes|sses)$/.test(w)) return { sing: w.slice(0, -2), pl: w, form: 'NNS' };
+  if (/s$/.test(w)) return { sing: w.slice(0, -1), pl: w, form: 'NNS' };
+  if (/[^aeiou]y$/.test(w)) return { sing: w, pl: w.slice(0, -1) + 'ies', form: 'NN' };
+  if (/(ch|sh|x|s|z)$/.test(w)) return { sing: w, pl: w + 'es', form: 'NN' };
+  return { sing: w, pl: w + 's', form: 'NN' };
+}
+
+function lemmaOf(m: MuseModel, w: string, tag?: Tag): { lemma: string; form: string } | null {
+  const lw = w.toLowerCase();
+  const x = m.json.infl[lw];
+  if (x) {
+    const [lemma, form] = x.split('|');
+    return { lemma, form };
+  }
+  if (tag === 'N' && !m.W.uni.has(w)) {
+    const g = guessNoun(lw);
+    if (g) {
+      m.json.forms['n:' + g.sing] ??= [g.sing, g.pl];
+      return { lemma: g.sing, form: g.form };
+    }
+  }
+  return null;
+}
+
+/** What form does the word at line[i] have, in its sentence? */
+function slotForm(m: MuseModel, line: string[], i: number): string | null {
+  const x = lemmaOf(m, line[i]);
+  if (!x) return null;
+  if (x.form === 'VBD' || x.form === 'VBN') {
+    const f = m.json.forms['v:' + x.lemma];
+    if (f && f[2] === f[4]) {
+      // "felt" could be either: an auxiliary just before it makes it a participle
+      const before = line.slice(Math.max(0, i - 3), i).map((w) => w.toLowerCase());
+      return before.some((w) => AUX.has(w)) ? 'VBN' : 'VBD';
+    }
+  }
+  return x.form;
+}
+
+/** The word, in the given form; null if we don't know how. */
+function inflect(m: MuseModel, w: string, tag: Tag, form: string | null): string | null {
+  if (!form) return null;
+  const x = lemmaOf(m, w, tag);
+  if (!x) return null;
+  if (x.form === form) return w;
+  if (tag === 'V') {
+    const f = m.json.forms['v:' + x.lemma];
+    return f && VF.includes(form) ? f[VF.indexOf(form)] : null;
+  }
+  if (tag === 'N') {
+    const f = m.json.forms['n:' + x.lemma];
+    return f && (form === 'NN' || form === 'NNS') ? f[form === 'NN' ? 0 : 1] : null;
+  }
+  return null;
+}
 
 function sampleNext(
   m: MuseModel, u: string, v: string,
@@ -276,28 +348,50 @@ function generateTemplate(
 
   const lines = picked.map((s) => [...s.t]);
   const tags = new Map<string, Tag>();
-  const slots: { li: number; i: number; tag: Tag; shape: string }[] = [];
+  type Slot = { li: number; i: number; tag: Tag; shape: string; form: string | null; orig: string };
+  const slots: Slot[] = [];
   picked.forEach((s, li) => s.t.forEach((w, i) => {
-    if (SLOT.has(s.g[i]) && isContent(w)) slots.push({ li, i, tag: s.g[i], shape: shapeOf(w) });
+    if (SLOT.has(s.g[i]) && isContent(w)) {
+      slots.push({ li, i, tag: s.g[i], shape: shapeOf(w), form: slotForm(m, s.t, i), orig: w.toLowerCase() });
+    }
   }));
   const filled = new Set<string>();
   const changed = [0, 0, 0];
   const usedWords = new Set<string>();
-
-  // your words first, spread across the lines
-  const order = inputs.filter(isContent).sort(() => rand() - 0.5);
-  for (const w of order) {
-    const tag = inputTag(m, w), shape = shapeOf(w);
-    const fits = slots.filter((s) => !filled.has(`${s.li}:${s.i}`) && s.tag === tag && s.shape === shape);
-    if (!fits.length) continue;
-    const least = Math.min(...fits.map((s) => changed[s.li]));
-    const choices = fits.filter((s) => changed[s.li] === least);
-    const s = choices[Math.floor(rand() * choices.length)];
+  const placed = new Set<string>();
+  const fits: number[] = [];
+  // how well a word suits a slot: close in meaning to the word that was there
+  // (the clause was built around that word, so its neighbours keep the sense)
+  const suit = (w: string, s: Slot) => {
+    const a = m.vecs.get(w.toLowerCase()), b = m.vecs.get(s.orig);
+    return a && b ? Math.max(0, cos(a, b)) : 0.15;
+  };
+  // the word in the form this slot wants, or as-is if the slot shape already matches
+  const fitTo = (w: string, s: Slot, tag: Tag) =>
+    inflect(m, w, tag, s.form) ?? (shapeOf(w) === s.shape ? w : null);
+  const put = (s: Slot, w: string, tag: Tag) => {
+    fits.push(suit(w, s));
     lines[s.li][s.i] = w;
     tags.set(w, tag);
     filled.add(`${s.li}:${s.i}`);
     changed[s.li]++;
     usedWords.add(w);
+  };
+
+  // your words first, spread across the lines, each where it makes most sense
+  const order = inputs.filter(isContent).sort(() => rand() - 0.5);
+  for (const w of order) {
+    const tag = inputTag(m, w);
+    const open = slots
+      .filter((s) => !filled.has(`${s.li}:${s.i}`) && s.tag === tag)
+      .map((s) => ({ s, form: fitTo(w, s, tag) }))
+      .filter((x): x is { s: Slot; form: string } => x.form !== null);
+    if (!open.length) continue;
+    const least = Math.min(...open.map((x) => changed[x.s.li]));
+    const choices = open.filter((x) => changed[x.s.li] === least);
+    const pick = weighted(choices, (x) => Math.exp(5 * suit(w, x.s)) * (x.form === w ? 4 : 1), rand)!;
+    put(pick.s, pick.form, tag);
+    placed.add(w);
   }
 
   // then let meaning leak into the rest
@@ -305,27 +399,26 @@ function generateTemplate(
     const key = `${s.li}:${s.i}`;
     if (filled.has(key)) continue;
     if (rand() > 0.5 && changed[s.li] > 0) continue;
-    const pool = neighbours(s.tag, s.shape).filter((w) => !usedWords.has(w)).slice(0, 30);
+    const pool = neighbours(s.tag, s.form ? '*' : s.shape)
+      .map((w) => fitTo(w, s, s.tag))
+      .filter((w): w is string => !!w && !usedWords.has(w))
+      .slice(0, 30);
     if (!pool.length) continue;
-    // among words that fit the meaning, lean toward ones that chime with the line:
-    // same first sound (alliteration) or same stressed vowel (assonance)
+    // among words that fit the meaning, lean toward ones that suit the slot,
+    // and that chime with the line: same first sound, same stressed vowel
     const lineSounds = lines[s.li].filter(isContent).map(m.soundOf);
     const chime = (w: string) => {
       const ws = m.soundOf(w);
       let k = 1;
       if (ws.first && lineSounds.some((x) => x.first === ws.first)) k += 2;
       if (ws.stressed.some((v) => lineSounds.some((x) => x.stressed.includes(v)))) k += 1.5;
-      return k;
+      return k * Math.exp(4 * suit(w, s));
     };
-    const w = weighted(pool, chime, rand)!;
-    lines[s.li][s.i] = w;
-    tags.set(w, s.tag);
-    filled.add(key);
-    changed[s.li]++;
-    usedWords.add(w);
+    put(s, weighted(pool, chime, rand)!, s.tag);
   }
+  const fit = fits.length ? fits.reduce((a, b) => a + b, 0) / fits.length : 0;
   if (changed.some((c) => c === 0)) return null;
-  return { model: lines, shown: lines, tags };
+  return { model: lines, shown: lines, tags, placed, fit };
 }
 
 // ---------------------------------------------------------------------------
@@ -379,7 +472,7 @@ function score(m: MuseModel, c: Candidate, inputs: string[], field: Field) {
   const shown = c.shown.flat().filter(isWord).map((w) => w.toLowerCase());
   let s = 0;
 
-  const present = new Set(inputs.filter((w) => shown.includes(w)));
+  const present = c.placed ?? new Set(inputs.filter((w) => shown.includes(w)));
   s += 4 * present.size;
   if (present.size < Math.min(3, inputs.length)) s -= 15;
 
@@ -407,6 +500,9 @@ function score(m: MuseModel, c: Candidate, inputs: string[], field: Field) {
     const pv = centroid(m.vecs, content);
     if (pv) s += 4 * cos(pv, field.vec);
   }
+
+  // do the new words suit the clauses they were put into?
+  if (c.fit !== undefined) s += 8 * c.fit;
 
   // sound: alliteration, assonance, echoes at line ends, a rhythm that doesn't stumble
   const sound = soundScore(m, c.shown);
@@ -471,8 +567,8 @@ export function rankCandidates(m: MuseModel, rawWords: string[], seed: number): 
     if (!near.has(k)) {
       const pool = m.byTagShape.get(k) ?? [];
       near.set(k, field.vec
-        ? pool.map((w) => [w, cos(m.vecs.get(w)!, field.vec!)] as const).sort((a, b) => b[1] - a[1]).slice(0, 40).map(([w]) => w)
-        : pool.slice(0, 40));
+        ? pool.map((w) => [w, cos(m.vecs.get(w)!, field.vec!)] as const).sort((a, b) => b[1] - a[1]).slice(0, 80).map(([w]) => w)
+        : pool.slice(0, 80));
     }
     return near.get(k)!;
   };

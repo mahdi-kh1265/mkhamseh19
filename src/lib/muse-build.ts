@@ -13,7 +13,7 @@ import {
 } from './muse-core.ts';
 import { buildVectors } from './muse-vectors.ts';
 import pensees from '../data/pensees.json' with { type: 'json' };
-import { LexiconBuilder, tagSentence } from './muse-tag.ts';
+import { LexiconBuilder, inflections, tagSentence } from './muse-tag.ts';
 import { dictionary as cmu } from 'cmu-pronouncing-dictionary';
 import { JUDGE_FEATURES, hydrate, judgeFeatures, rankCandidates } from './muse.ts';
 
@@ -146,7 +146,8 @@ function clauses(s: Tagged): Skeleton[] {
   const flush = () => {
     const words = t.filter(isWord).length;
     const slots = g.filter((x, i) => SLOT.has(x) && !STOP.has(t[i].toLowerCase())).length;
-    if (words >= 2 && words <= 10 && slots >= 1 && ENDS.has(g[g.length - 1]) && !STOP.has(t[t.length - 1].toLowerCase())) {
+    const stray = t.some((w) => /^[a-z]$/i.test(w) && !/^(i|a)$/i.test(w));
+    if (!stray && words >= 2 && words <= 10 && slots >= 1 && ENDS.has(g[g.length - 1]) && !STOP.has(t[t.length - 1].toLowerCase())) {
       out.push({ t, g, f: 1 });
     }
     t = []; g = [];
@@ -202,17 +203,31 @@ function makeModel(sents: Tagged[], books: Books | null, legibility: Legibility,
       for (const c of clauses({ toks, tags: tagSentence(toks) })) skeletons.push({ ...c, f: 0 });
     }
   }
+  // borrow only clauses we can pronounce: drops Latin, French, and initials
+  const ownWords = new Set(sents.flatMap((s) => s.toks.map((w) => w.toLowerCase())));
+  for (let k = skeletons.length - 1; k >= 0; k--) {
+    const sk = skeletons[k];
+    if (sk.f) continue;
+    if (sk.t.some((w) => isWord(w) && !(cmu as Record<string, string>)[w.toLowerCase()] && !ownWords.has(w.toLowerCase()))) skeletons.splice(k, 1);
+  }
   const everyWord = new Set<string>([
     ...Object.keys(m.words.uni), ...vectors.words, ...skeletons.flatMap((k) => k.t),
   ]);
   const { phones, sound } = soundModel(everyWord, [...sents]);
+  const { infl, forms } = inflections(
+    [...vectors.words, ...skeletons.flatMap((k) => k.t), ...Object.keys(m.words.uni)],
+    m.lexicon,
+  );
   if (!quiet) {
+    console.log(`[muse] inflections for ${Object.keys(infl).length} words`);
     console.log(`[muse] pronunciations for ${Object.keys(phones).length} words; music band ${sound.mean.toFixed(3)} ± ${sound.std.toFixed(3)}`);
     console.log(`[muse] ${vectors.words.length} word vectors; sense band ${mean.toFixed(3)} ± ${std.toFixed(3)}`);
     console.log(`[muse] ${skeletons.length} skeleton clauses`);
   }
 
   return {
+    infl,
+    forms,
     phones,
     sound,
     skeletons,

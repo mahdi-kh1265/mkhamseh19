@@ -35,18 +35,11 @@ function renderEntry(entry: CommonplaceEntry) {
 
 
   <script>
-    // sends you somewhere on the list, no explanation.
-    // between 3 and 4 in the morning (Minneapolis) it opens the other door.
+    // the door only opens between 3 and 4 in the morning (Minneapolis).
+    // any other time, you find it locked.
     document.getElementById('door')?.addEventListener('click', () => {
-      const hour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/Chicago' }).format(new Date()));
       const peek = new URLSearchParams(location.search).get('at') === '3';
-      if (hour === 3 || peek) {
-        location.href = peek ? '/3am?at=3' : '/3am';
-        return;
-      }
-      const links = [...document.querySelectorAll<HTMLAnchorElement>('.commonplace-entry a')];
-      const a = links[Math.floor(Math.random() * links.length)];
-      if (a) window.open(a.href, '_blank', 'noopener');
+      location.href = peek ? '/3am?door&at=3' : '/3am?door';
     });
   </script>
 </BaseLayout>

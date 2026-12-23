@@ -409,6 +409,8 @@ export type MuseModelJSON = {
   skeletons: Skeleton[];
   judge?: Legibility;
   phones: Record<string, string>;
+  infl: Record<string, string>;
+  forms: Record<string, string[]>;
   sound: { w: number[]; mean: number; std: number };
   sense: { mean: number; std: number };
   sources: string[];

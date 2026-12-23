@@ -3,7 +3,7 @@
  * Never shipped to the browser: the browser gets a word → tag lexicon.
  */
 import nlp from 'compromise';
-import { isWord, tagOfPunct, type Tag } from './muse-core.ts';
+import { STOP, isWord, tagOfPunct, type Tag } from './muse-core.ts';
 
 const ORDER: [string, Tag][] = [
   ['Pronoun', 'PRO'],
@@ -82,4 +82,44 @@ export class LexiconBuilder {
     }
     return o;
   }
+}
+
+/**
+ * Inflection table: word → "lemma|FORM", lemma → its forms.
+ * Verbs: VB VBZ VBD VBG VBN. Nouns: NN NNS.
+ * Lets the browser turn "becoming" into "become" when a clause needs a base verb.
+ */
+export const VFORMS = ['VB', 'VBZ', 'VBD', 'VBG', 'VBN'] as const;
+export function inflections(words: Iterable<string>, lexicon: Record<string, Tag>) {
+  const infl: Record<string, string> = {};
+  const forms: Record<string, string[]> = {};
+  const ok = (f: unknown): f is string => typeof f === 'string' && /^[a-z]+$/.test(f);
+  for (const w0 of words) {
+    const w = w0.toLowerCase();
+    if (infl[w] || !/^[a-z]{3,}$/.test(w) || STOP.has(w)) continue;
+    const t = lexicon[w0] ?? lexicon[w];
+    if (t === 'V') {
+      let v = nlp(w).verbs();
+      if (!v.found) v = nlp(w).tag('Verb').verbs();
+      const c = (v.conjugate() as any[])[0];
+      if (!c) continue;
+      const f = [c.Infinitive, c.PresentTense, c.PastTense, c.Gerund, c.Participle ?? c.PastTense];
+      if (!f.every(ok)) continue;
+      const i = f.indexOf(w);
+      if (i < 0) continue;
+      forms['v:' + f[0]] = f;
+      infl[w] = f[0] + '|' + VFORMS[i];
+    } else if (t === 'N') {
+      let n = nlp(w).nouns();
+      if (!n.found) n = nlp(w).tag('Noun').nouns();
+      if (!n.found) continue;
+      const plural = n.isPlural().found;
+      const sing = plural ? nlp(w).tag('Noun').nouns().toSingular().text() : w;
+      const pl = plural ? w : nlp(w).tag('Noun').nouns().toPlural().text();
+      if (!ok(sing) || !ok(pl) || sing === pl) continue;
+      forms['n:' + sing] = [sing, pl];
+      infl[w] = sing + '|' + (plural ? 'NNS' : 'NN');
+    }
+  }
+  return { infl, forms };
 }

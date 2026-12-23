@@ -273,13 +273,22 @@ html:not(.night) .top-nav .moon {
   color: var(--muted);
 }
 
-.sky-sign svg {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.sky-sign svg { overflow: visible; filter: drop-shadow(0 1px 1.5px rgba(0,0,0,0.25)); }
+.sky-sign .ss-cloud { fill: url(#ss-g); }
+.sky-sign .ss-cloud-shade { fill: rgba(70, 66, 60, 0.28); }
+.sky-sign .ss-sun { fill: url(#ss-sun-g); }
+.sky-sign .ss-rays path, .sky-sign .ss-drops path, .sky-sign .ss-fog path {
+  fill: none; stroke-width: 1.6; stroke-linecap: round;
 }
+.sky-sign .ss-rays path { stroke: #d9a441; }
+.sky-sign .ss-drops path { stroke: #7f9bb5; }
+.sky-sign .ss-fog path { stroke: #a8a39a; opacity: 0.8; }
+.sky-sign .ss-bolt { fill: #e8c25a; }
+.sky-sign .ss-flakes circle { fill: #f4f4f6; stroke: #a9a9b0; stroke-width: 0.4; }
+.sky-sign .ss-star { fill: #efe6c4; }
+.sky-sign .ss-grain * { fill: #fff !important; stroke: #fff !important; }
+.sky-sign .ss-grain .ss-cloud-shade { display: none; }
+html.night .sky-sign .ss-cloud { opacity: 0.82; }
 
 .top-nav a.moon,
 .top-nav a.moon:hover {
@@ -959,4 +968,30 @@ body {
     width: auto;
     margin-bottom: 0.1em;
   }
+}
+
+/* --- the locked door --------------------------------------------------- */
+.locked { text-align: center; padding-top: 1rem; }
+.locked h1 { margin-top: 1rem; }
+.locked p { margin-left: auto; margin-right: auto; }
+.locked-note, .locked-reply { color: var(--muted); font-style: italic; min-height: 1.4em; }
+.locked-card { margin: 1.5rem auto; max-width: 440px; text-align: left; }
+.door {
+  background: none; border: 0; padding: 0; cursor: pointer; min-width: 0;
+  filter: drop-shadow(0 6px 10px rgba(0,0,0,0.25));
+}
+.door:hover { background: none; }
+.door-frame { fill: #3a2c20; }
+.door-wood { fill: #6b4a30; }
+.door-panel { fill: none; stroke: #4a3221; stroke-width: 2.5; }
+.door-knob { fill: #c9a75c; }
+.door-light { fill: #f3d58a; animation: door-light 5s ease-in-out infinite; }
+html.night .door-wood { fill: #4a3424; }
+@keyframes door-light { 0%,100% { opacity: 0.35; } 50% { opacity: 0.9; } }
+.door.knocked { animation: knock 0.35s ease; }
+@keyframes knock {
+  0%,100% { transform: translateX(0); }
+  20% { transform: translateX(-3px) rotate(-0.6deg); }
+  45% { transform: translateX(3px) rotate(0.5deg); }
+  70% { transform: translateX(-2px); }
 }

@@ -14,7 +14,39 @@ const hasPhoto = existsSync(resolve(process.cwd(), 'public', nightPhoto.src.repl
 ---
 
 <BaseLayout title="not found — Mahdi Khamseh" noindex={true}>
-  <div id="day"><LostCard /></div>
+  <div id="day" hidden><LostCard /></div>
+
+  <!-- arrived through the door, at the wrong hour -->
+  <div id="locked" class="locked" hidden>
+    <button type="button" id="the-door" class="door" aria-label="knock on the door">
+      <svg viewBox="0 0 120 200" width="120" height="200" aria-hidden="true">
+        <defs>
+          <filter id="grain" x="0" y="0" width="100%" height="100%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.9 0.04" numOctaves="2" seed="7" />
+            <feColorMatrix values="0 0 0 0 0.35  0 0 0 0 0.24  0 0 0 0 0.15  0 0 0 0.55 0" />
+            <feComposite in2="SourceGraphic" operator="in" />
+          </filter>
+        </defs>
+        <rect x="4" y="4" width="112" height="192" rx="2" class="door-frame" />
+        <rect x="12" y="12" width="96" height="184" class="door-wood" />
+        <rect x="12" y="12" width="96" height="184" filter="url(#grain)" />
+        <rect x="22" y="24" width="76" height="66" class="door-panel" />
+        <rect x="22" y="104" width="76" height="80" class="door-panel" />
+        <circle cx="94" cy="104" r="4.5" class="door-knob" />
+        <rect x="12" y="193" width="96" height="3" class="door-light" />
+      </svg>
+    </button>
+    <h1>the door is locked.</h1>
+    <p id="locked-note" class="locked-note">—</p>
+    <div class="card locked-card" aria-label="notice on the door">
+      <div class="card-row"><span>hours</span><span>3:00 – 3:59 am, Minneapolis</span></div>
+      <div class="card-row"><span>it is</span><span id="locked-now">—</span></div>
+      <div class="card-row"><span>opens in</span><span id="locked-in">—</span></div>
+      <div class="card-row"><span>knocks</span><span id="locked-knocks">0</span></div>
+    </div>
+    <p id="locked-reply" class="locked-reply" aria-live="polite"></p>
+    <p style="margin-top: 2em;"><a href="/commonplace">back</a> · <a href="/">home</a></p>
+  </div>
 
   <div id="night" class="night-page" hidden>
     <p class="np-clock"><span id="np-time">3:00:00</span> am · Minneapolis</p>
@@ -64,6 +96,7 @@ const hasPhoto = existsSync(resolve(process.cwd(), 'public', nightPhoto.src.repl
 
     const day = document.getElementById('day')!;
     const night = document.getElementById('night')!;
+    const viaDoor = new URLSearchParams(location.search).has('door');
 
     function close() {
       night.classList.add('np-closing');
@@ -72,6 +105,66 @@ const hasPhoto = existsSync(resolve(process.cwd(), 'public', nightPhoto.src.repl
         day.hidden = false;
         document.title = 'not found — Mahdi Khamseh';
       }, 4000);
+    }
+
+    if (!isOpen()) {
+      if (viaDoor) locked();
+      else day.hidden = false; // typed the address: it's just a missing page
+    }
+
+    function locked() {
+      const el = document.getElementById('locked')!;
+      el.hidden = false;
+      document.title = 'locked';
+      const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
+      document.getElementById('locked-note')!.textContent = pick([
+        'there is light under it.',
+        'someone has taped a note to it. the note says "not yet".',
+        'it was open a minute ago. you are sure of it.',
+        'you can hear a radio on the other side, very low.',
+        'the handle is warm.',
+        'the keyhole is painted over.',
+        'it smells faintly of solder.',
+        'a sign says: back at 3.',
+      ]);
+      const now = () => {
+        const p = parts();
+        const h = Number(p.hour), m = Number(p.minute), s = Number(p.second);
+        const h12 = ((h + 11) % 12) + 1;
+        document.getElementById('locked-now')!.textContent = `${h12}:${p.minute}:${p.second} ${h < 12 ? 'am' : 'pm'}`;
+        let left = ((3 - h + 24) % 24) * 3600 - m * 60 - s;
+        if (left <= 0) left += 24 * 3600;
+        if (h === 3) { location.reload(); return; }
+        const hh = Math.floor(left / 3600), mm = Math.floor((left % 3600) / 60), ss = left % 60;
+        document.getElementById('locked-in')!.textContent = `${hh}h ${String(mm).padStart(2, '0')}m ${String(ss).padStart(2, '0')}s`;
+      };
+      now();
+      setInterval(now, 1000);
+
+      const knocksEl = document.getElementById('locked-knocks')!;
+      let knocks = Number(localStorage.getItem('door-knocks') ?? 0);
+      knocksEl.textContent = String(knocks);
+      const replies = [
+        '', '', '', // mostly nothing
+        'nothing.',
+        'something moves, then stops.',
+        'a voice: "who is it?" then nothing.',
+        'the light under the door goes out.',
+        'you hear someone laugh, very quietly.',
+        '"not yet."',
+        'a page turns on the other side.',
+      ];
+      const door = document.getElementById('the-door')!;
+      door.addEventListener('click', () => {
+        knocks++;
+        localStorage.setItem('door-knocks', String(knocks));
+        knocksEl.textContent = String(knocks);
+        door.classList.remove('knocked');
+        void door.offsetWidth;
+        door.classList.add('knocked');
+        const r = document.getElementById('locked-reply')!;
+        r.textContent = knocks === 1 ? 'knock knock.' : knocks === 13 ? '"come back at three. bring a word."' : pick(replies);
+      });
     }
 
     if (isOpen()) {
