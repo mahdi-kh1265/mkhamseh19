@@ -198,6 +198,97 @@ export function coherence(vecs: Map<string, Float32Array>, words: string[]): num
 }
 
 // ---------------------------------------------------------------------------
+// Sound (CMU Pronouncing Dictionary phones, e.g. "S AY1 L AH0 N S")
+// ---------------------------------------------------------------------------
+export type Sound = {
+  first: string | null; // first consonant phone, for alliteration
+  stressed: string[]; // vowels of stressed syllables, for assonance
+  rime: string | null; // last stressed vowel onward, for line-end echoes
+  stress: number[]; // per syllable: 1 stressed, 0 not
+};
+
+const VOWEL = /^[AEIOU]/;
+
+export function soundFromPhones(phones: string, functionWord: boolean): Sound {
+  const ph = phones.split(' ');
+  const stress: number[] = [];
+  const stressed: string[] = [];
+  let lastStressAt = -1;
+  ph.forEach((p, i) => {
+    if (!VOWEL.test(p)) return;
+    const s = /[12]$/.test(p) ? 1 : 0;
+    stress.push(s);
+    if (s) { stressed.push(p.replace(/\d/, '')); lastStressAt = i; }
+  });
+  if (functionWord && stress.length === 1) stress[0] = 0; // "the", "of": unstressed in speech
+  if (lastStressAt < 0) lastStressAt = ph.findIndex((p) => VOWEL.test(p));
+  return {
+    first: VOWEL.test(ph[0]) ? null : ph[0],
+    stressed,
+    rime: lastStressAt >= 0 ? ph.slice(lastStressAt).join(' ').replace(/\d/g, '') : null,
+    stress,
+  };
+}
+
+/** For words the dictionary doesn't know: a rough guess from spelling
+ * (first consonant sound and syllable count; vowels are left alone). */
+const ONSET: [RegExp, string][] = [
+  [/^ch/, 'CH'], [/^sh/, 'SH'], [/^th/, 'TH'], [/^ph/, 'F'], [/^wh/, 'W'], [/^kn/, 'N'], [/^wr/, 'R'],
+  [/^c[eiy]/, 'S'], [/^[cq]/, 'K'], [/^j/, 'JH'], [/^h/, 'HH'], [/^x/, 'Z'],
+];
+export function soundFromSpelling(w: string): Sound {
+  const word = w.toLowerCase().replace(/[^a-z]/g, '');
+  const groups = word.replace(/e$/, '').match(/[aeiouy]+/g) ?? ['a'];
+  let first: string | null = null;
+  if (/^[^aeiou]/.test(word)) {
+    first = ONSET.find(([re]) => re.test(word))?.[1] ?? word[0].toUpperCase();
+  }
+  return { first, stressed: [], rime: null, stress: groups.map((_, i) => (i === 0 ? 1 : 0)) };
+}
+
+export const SOUND_FEATURES = ['alliteration', 'assonance', 'line-echo', 'stress-clash', 'stress-lapse'];
+
+/** How the lines sound: alliteration, assonance, end-echoes, and stress rhythm. */
+export function soundFeatures(lines: string[][], soundOf: (w: string) => Sound): number[] {
+  let allit = 0, asson = 0, pairs = 0, contentN = 0, clash = 0, lapse = 0, syl = 0;
+  const ends: (string | null)[] = [];
+  for (const line of lines) {
+    const ws = line.filter(isWord);
+    const content = ws.filter(isContent).map(soundOf);
+    contentN += content.length;
+    for (let i = 1; i < content.length; i++) {
+      pairs++;
+      if (content[i].first && content[i].first === content[i - 1].first) allit++;
+    }
+    const vowels = new Map<string, number>();
+    for (const s of content) for (const v of s.stressed) vowels.set(v, (vowels.get(v) ?? 0) + 1);
+    for (const k of vowels.values()) asson += k - 1;
+    // rhythm across the whole line
+    const st = ws.flatMap((w) => soundOf(w).stress);
+    syl += st.length;
+    let run0 = 0;
+    st.forEach((s, i) => {
+      if (s && st[i - 1]) clash++;
+      if (!s) { run0++; if (run0 === 3) lapse++; } else run0 = 0;
+    });
+    const last = [...ws].reverse().find(isContent) ?? ws[ws.length - 1];
+    ends.push(last ? soundOf(last).rime : null);
+  }
+  let echo = 0;
+  for (let i = 0; i < ends.length; i++) for (let j = i + 1; j < ends.length; j++) {
+    const a = ends[i], b = ends[j];
+    if (a && b && a.split(' ')[0] === b.split(' ')[0]) echo++;
+  }
+  return [
+    allit / Math.max(pairs, 1),
+    asson / Math.max(contentN, 1),
+    echo / 3,
+    clash / Math.max(syl, 1),
+    lapse / Math.max(syl, 1),
+  ];
+}
+
+// ---------------------------------------------------------------------------
 // Smoothed n-gram model
 // ---------------------------------------------------------------------------
 export class Ngram {
@@ -317,6 +408,8 @@ export type MuseModelJSON = {
   vectors: VectorsJSON;
   skeletons: Skeleton[];
   judge?: Legibility;
+  phones: Record<string, string>;
+  sound: { w: number[]; mean: number; std: number };
   sense: { mean: number; std: number };
   sources: string[];
 };

@@ -8,12 +8,13 @@ import { resolve } from 'node:path';
 import { fragments } from '../data/fragments.ts';
 import {
   COPY_WINDOW, STOP, TAG_PARAMS, Ngram, addCooc, addSeq, centroid, coherence, emptyCounts, isContent, isWord,
-  legibility, legibilityFeatures, mergeCooc, mergeCounts, mulberry32, tokenize, unpackVectors,
+  legibility, legibilityFeatures, mergeCooc, soundFeatures, soundFromPhones, soundFromSpelling, mergeCounts, mulberry32, tokenize, unpackVectors,
   type Cooc, type Legibility, type MuseModelJSON, type NgramCounts, type Skeleton, type Tag,
 } from './muse-core.ts';
 import { buildVectors } from './muse-vectors.ts';
 import pensees from '../data/pensees.json' with { type: 'json' };
 import { LexiconBuilder, tagSentence } from './muse-tag.ts';
+import { dictionary as cmu } from 'cmu-pronouncing-dictionary';
 import { JUDGE_FEATURES, hydrate, judgeFeatures, rankCandidates } from './muse.ts';
 
 const FRAG_WEIGHT = 6; // your own voice counts this many times over
@@ -201,12 +202,19 @@ function makeModel(sents: Tagged[], books: Books | null, legibility: Legibility,
       for (const c of clauses({ toks, tags: tagSentence(toks) })) skeletons.push({ ...c, f: 0 });
     }
   }
+  const everyWord = new Set<string>([
+    ...Object.keys(m.words.uni), ...vectors.words, ...skeletons.flatMap((k) => k.t),
+  ]);
+  const { phones, sound } = soundModel(everyWord, [...sents]);
   if (!quiet) {
+    console.log(`[muse] pronunciations for ${Object.keys(phones).length} words; music band ${sound.mean.toFixed(3)} ± ${sound.std.toFixed(3)}`);
     console.log(`[muse] ${vectors.words.length} word vectors; sense band ${mean.toFixed(3)} ± ${std.toFixed(3)}`);
     console.log(`[muse] ${skeletons.length} skeleton clauses`);
   }
 
   return {
+    phones,
+    sound,
     skeletons,
     vectors,
     sense: { mean, std },
@@ -219,6 +227,47 @@ function makeModel(sents: Tagged[], books: Books | null, legibility: Legibility,
     params: PARAMS,
     sources: ['fragments', ...(books?.sources ?? [])],
   };
+}
+
+// --- real poems in the muse's shape: three consecutive clauses ---------------
+function clauseTriples(sents: Tagged[]): string[][][] {
+  const lines: string[][] = [];
+  for (const s of sents) {
+    let cur: string[] = [];
+    const flush = () => {
+      const n = cur.filter(isWord).length;
+      if (n >= 2 && n <= 12) lines.push(cur);
+      cur = [];
+    };
+    s.toks.forEach((tok, i) => {
+      if (s.tags[i] === ',' || tok === '?') flush();
+      else cur.push(tok);
+    });
+    flush();
+  }
+  const out: string[][][] = [];
+  for (let i = 0; i + 3 <= lines.length; i += 2) out.push(lines.slice(i, i + 3));
+  return out;
+}
+
+// how much music: alliteration + assonance + half the end-echoes, minus clumsy rhythm
+const MUSIC = [1, 1, 0.5, -1, -0.5];
+
+function soundModel(words: Iterable<string>, sents: Tagged[]) {
+  const phones: Record<string, string> = {};
+  for (const w of words) {
+    const lw = w.toLowerCase();
+    const p = (cmu as Record<string, string>)[lw];
+    if (p && isWord(lw)) phones[lw] = p;
+  }
+  const soundOf = (w: string) => {
+    const lw = w.toLowerCase();
+    return phones[lw] ? soundFromPhones(phones[lw], STOP.has(lw)) : soundFromSpelling(lw);
+  };
+  const ms = clauseTriples(sents).map((p) => soundFeatures(p, soundOf).reduce((a, v, i) => a + v * MUSIC[i], 0));
+  const mean = ms.reduce((a, b) => a + b, 0) / Math.max(ms.length, 1);
+  const std = Math.sqrt(ms.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(ms.length, 1)) || 0.1;
+  return { phones, sound: { w: MUSIC, mean, std } };
 }
 
 // --- the judge: real lines vs. the muse's own best attempts ------------------
@@ -235,25 +284,7 @@ function trainJudge(sents: Tagged[], full: MuseModelJSON): Legibility {
   for (const p of pensees as { text: string }[]) for (const toks of tokenize(p.text)) held.push({ toks, tags: tagSentence(toks) });
   const rand = mulberry32(42);
 
-  // real poems in the muse's shape: three consecutive clauses of yours
-  const realLines: string[][] = [];
-  for (const s of held) {
-    let cur: string[] = [];
-    const flush = () => {
-      const n = cur.filter(isWord).length;
-      if (n >= 2 && n <= 12) realLines.push(cur);
-      cur = [];
-    };
-    s.toks.forEach((tok, i) => {
-      if (s.tags[i] === ',' || tok === '?') flush();
-      else cur.push(tok);
-    });
-    flush();
-  }
-  const pos: number[][] = [];
-  for (let i = 0; i + 3 <= realLines.length; i += 2) {
-    pos.push(judgeFeatures(m, realLines.slice(i, i + 3), (w) => m.lexicon[w] ?? 'N'));
-  }
+  const pos: number[][] = clauseTriples(held).map((p) => judgeFeatures(m, p, (w) => m.lexicon[w] ?? 'N'));
 
   const everyday = ['night', 'window', 'hand', 'water', 'mother', 'bread', 'light', 'snow', 'mouth', 'door', 'river', 'bone',
     'glass', 'salt', 'sleep', 'fire', 'dog', 'city', 'stone', 'apple', 'blood', 'wind', 'teeth', 'house', 'sea', 'field'];

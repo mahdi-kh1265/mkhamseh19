@@ -79,6 +79,9 @@
   }
 
   const nav = document.querySelector('.top-nav');
+  const corner = document.createElement('span');
+  corner.className = 'sky-corner';
+  nav?.appendChild(corner);
   if (nav) {
     const m = moonNow();
     const full = m.illum > 0.97;
@@ -89,7 +92,7 @@
     const days = Math.round(m.toFull);
     el.title = `${m.name} · ${pct}% lit · ${full ? 'full tonight' : `full in ${days} day${days === 1 ? '' : 's'}`}`;
     if (full) (el as HTMLAnchorElement).href = '/muse?moon';
-    nav.appendChild(el);
+    corner.appendChild(el); // shown only after dark (CSS: html.night)
   }
 
   // ---------------------------------------------------------------- weather
@@ -125,9 +128,31 @@
 
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  // a small sign of the sky over Minneapolis right now, left of the moon
+  const ICONS: Record<Kind, string> = {
+    clear: '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/>',
+    cloudy: '<path d="M7 18h10.5a3.8 3.8 0 0 0 .4-7.6A5.6 5.6 0 0 0 7.2 9.6 4.2 4.2 0 0 0 7 18z"/>',
+    rain: '<path d="M7 14.5h10.5a3.6 3.6 0 0 0 .4-7.2A5.4 5.4 0 0 0 7.2 6.5 4 4 0 0 0 7 14.5z"/><path d="M8.5 17.5l-1 2.5M12.5 17.5l-1 2.5M16.5 17.5l-1 2.5"/>',
+    storm: '<path d="M7 14h10.5a3.6 3.6 0 0 0 .4-7.2A5.4 5.4 0 0 0 7.2 6 4 4 0 0 0 7 14z"/><path d="M12.5 14.5l-2.5 4h3l-2 4"/>',
+    snow: '<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/><path d="M10 4.5l2 1.6 2-1.6M10 19.5l2-1.6 2 1.6"/>',
+    fog: '<path d="M4 9h16M6 13h12M4 17h16"/>',
+  };
+  const CLEAR_NIGHT = '<path d="M12 3.5l1.6 5.1 5.4.1-4.3 3.2 1.6 5.1-4.3-3.1-4.3 3.1 1.6-5.1L5 8.7l5.4-.1z"/>';
+  const words: Record<Kind, string> = { clear: 'clear', cloudy: 'overcast', rain: 'rain', storm: 'a storm', snow: 'snow', fog: 'fog' };
+
   weather().then((sky) => {
     const root = document.documentElement;
     root.dataset.weather = sky.kind;
+
+    const sign = document.createElement('span');
+    sign.className = 'sky-sign';
+    const isNight = root.classList.contains('night');
+    const glyph = sky.kind === 'clear' && isNight ? CLEAR_NIGHT : ICONS[sky.kind] ?? ICONS.clear;
+    sign.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">${glyph}</svg>`;
+    sign.title = `Minneapolis, now: ${words[sky.kind] ?? sky.kind}, ${Math.round(sky.temp)}°C`;
+    sign.setAttribute('role', 'img');
+    sign.setAttribute('aria-label', sign.title);
+    corner.prepend(sign);
     if (sky.temp <= -12) root.dataset.cold = '';
     if (still) return;
 
@@ -175,7 +200,7 @@
         cl.x += cl.v * (0.5 + drift * 2);
         if (cl.x - cl.rx > W) cl.x = -cl.rx;
         const g = ctx.createRadialGradient(cl.x, cl.y, 0, cl.x, cl.y, cl.rx);
-        g.addColorStop(0, night() ? 'rgba(120,130,150,0.06)' : 'rgba(80,70,55,0.05)');
+        g.addColorStop(0, night() ? 'rgba(120,130,150,0.1)' : 'rgba(80,70,55,0.08)');
         g.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = g;
         ctx.beginPath();

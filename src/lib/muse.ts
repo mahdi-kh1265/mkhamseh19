@@ -15,7 +15,8 @@
  *     row from the fragments.
  */
 import {
-  BOS, BREAKS, COPY_WINDOW, EOS, Ngram, STOP, TAG_PARAMS, tagOfPunct, centroid, coherence, cos, isContent, isWord, legibility,
+  BOS, BREAKS, COPY_WINDOW, EOS, Ngram, SOUND_FEATURES, STOP, TAG_PARAMS, soundFeatures, soundFromPhones,
+  soundFromSpelling, tagOfPunct, type Sound, centroid, coherence, cos, isContent, isWord, legibility,
   legibilityFeatures, mulberry32, unpackVectors,
   type MuseModelJSON, type Skeleton, type Tag,
 } from './muse-core.ts';
@@ -47,6 +48,7 @@ export type MuseModel = {
   vecs: Map<string, Float32Array>;
   skels: { s: Skeleton; v: Float32Array | null; n: number }[];
   byTagShape: Map<string, string[]>;
+  soundOf: (w: string) => Sound;
   json: MuseModelJSON;
 };
 
@@ -80,8 +82,27 @@ export function hydrate(json: MuseModelJSON): MuseModel {
     vecs,
     skels: json.skeletons.map((s) => ({ s, v: centroid(vecs, s.t.filter(isContent)), n: s.t.filter(isWord).length })),
     byTagShape,
+    soundOf: (() => {
+      const cache = new Map<string, Sound>();
+      return (w: string) => {
+        const lw = w.toLowerCase();
+        let s = cache.get(lw);
+        if (!s) {
+          s = json.phones[lw] ? soundFromPhones(json.phones[lw], STOP.has(lw)) : soundFromSpelling(lw);
+          cache.set(lw, s);
+        }
+        return s;
+      };
+    })(),
     json,
   };
+}
+
+/** 0..1: how much music the lines have, relative to your own (0.5 = as much as you usually do). */
+export function soundScore(m: MuseModel, lines: string[][]): number {
+  const f = soundFeatures(lines, m.soundOf);
+  const music = f.reduce((a, v, i) => a + v * m.json.sound.w[i], 0);
+  return 1 / (1 + Math.exp(-(music - m.json.sound.mean) / m.json.sound.std));
 }
 
 const SLOT = new Set<Tag>(['N', 'V', 'ADJ', 'ADV']);
@@ -284,9 +305,19 @@ function generateTemplate(
     const key = `${s.li}:${s.i}`;
     if (filled.has(key)) continue;
     if (rand() > 0.5 && changed[s.li] > 0) continue;
-    const pool = neighbours(s.tag, s.shape).filter((w) => !usedWords.has(w));
+    const pool = neighbours(s.tag, s.shape).filter((w) => !usedWords.has(w)).slice(0, 30);
     if (!pool.length) continue;
-    const w = pool[Math.floor(rand() * Math.min(pool.length, 30))];
+    // among words that fit the meaning, lean toward ones that chime with the line:
+    // same first sound (alliteration) or same stressed vowel (assonance)
+    const lineSounds = lines[s.li].filter(isContent).map(m.soundOf);
+    const chime = (w: string) => {
+      const ws = m.soundOf(w);
+      let k = 1;
+      if (ws.first && lineSounds.some((x) => x.first === ws.first)) k += 2;
+      if (ws.stressed.some((v) => lineSounds.some((x) => x.stressed.includes(v)))) k += 1.5;
+      return k;
+    };
+    const w = weighted(pool, chime, rand)!;
     lines[s.li][s.i] = w;
     tags.set(w, s.tag);
     filled.add(key);
@@ -306,6 +337,7 @@ function generateTemplate(
 export const JUDGE_FEATURES = [
   'pos-slor', 'worst-line-pos', 'violations', 'pos-seams', 'worst-pos',
   'sense-dev', 'function-words', 'word-length', 'repeats',
+  ...SOUND_FEATURES,
 ];
 
 export function judgeFeatures(m: MuseModel, lines: string[][], tagOf: (w: string) => Tag): number[] {
@@ -336,6 +368,7 @@ export function judgeFeatures(m: MuseModel, lines: string[][], tagOf: (w: string
     words.filter((w) => STOP.has(w)).length / Math.max(words.length, 1),
     content.reduce((a, w) => a + w.length, 0) / Math.max(content.length, 1),
     repeats,
+    ...soundFeatures(lines, m.soundOf),
   ];
 }
 
@@ -375,6 +408,10 @@ function score(m: MuseModel, c: Candidate, inputs: string[], field: Field) {
     if (pv) s += 4 * cos(pv, field.vec);
   }
 
+  // sound: alliteration, assonance, echoes at line ends, a rhythm that doesn't stumble
+  const sound = soundScore(m, c.shown);
+  s += 6 * sound;
+
   let copied = 0;
   for (let i = 0; i + COPY_WINDOW <= shown.length; i++) {
     if (m.copy.has(shown.slice(i, i + COPY_WINDOW).join(' '))) copied++;
@@ -393,13 +430,13 @@ function score(m: MuseModel, c: Candidate, inputs: string[], field: Field) {
     const last = [...l].reverse().find(isWord)?.toLowerCase();
     if (last && STOP.has(last)) s -= 5;
   }
-  return { s, leg, sense };
+  return { s, leg, sense, sound };
 }
 
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
-export type MusePoem = { lines: string[]; seed: number; legibility: number | null; sense: number | null };
+export type MusePoem = { lines: string[]; seed: number; legibility: number | null; sense: number | null; sound?: number | null };
 
 function render(line: string[], last: boolean): string {
   line = line.map((w, i) => {
@@ -413,7 +450,7 @@ function render(line: string[], last: boolean): string {
   return out.trim();
 }
 
-export type Scored = { c: Candidate; s: number; leg: number; sense: number };
+export type Scored = { c: Candidate; s: number; leg: number; sense: number; sound: number };
 
 /** Every candidate for these words, best first. */
 export function rankCandidates(m: MuseModel, rawWords: string[], seed: number): Scored[] {
@@ -469,5 +506,6 @@ export function compose(m: MuseModel, rawWords: string[], seed: number): MusePoe
     seed,
     legibility: chosen.leg,
     sense: chosen.sense,
+    sound: chosen.sound,
   };
 }
