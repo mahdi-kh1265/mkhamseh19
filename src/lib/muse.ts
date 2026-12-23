@@ -17,7 +17,7 @@
 import {
   BOS, BREAKS, COPY_WINDOW, EOS, Ngram, SOUND_FEATURES, STOP, TAG_PARAMS, soundFeatures, soundFromPhones,
   soundFromSpelling, tagOfPunct, type Sound, centroid, coherence, cos, isContent, isWord, legibility,
-  legibilityFeatures, mulberry32, unpackVectors,
+  legibilityFeatures, mulberry32, tokenize, unpackVectors,
   type MuseModelJSON, type Skeleton, type Tag,
 } from './muse-core.ts';
 
@@ -604,4 +604,22 @@ export function compose(m: MuseModel, rawWords: string[], seed: number): MusePoe
     sense: chosen.sense,
     sound: chosen.sound,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Judging lines written elsewhere (by the small language model)
+// ---------------------------------------------------------------------------
+/** Score finished lines by the same standards as the muse's own poems. */
+export function scoreLines(m: MuseModel, rawWords: string[], lines: string[]): Scored {
+  const inputs = [...new Set(rawWords.map(normalizeInput).filter(Boolean))];
+  const toks = lines.map((l) => tokenize(l).flat());
+  const stem = (w: string) => lemmaOf(m, w, 'N')?.lemma ?? lemmaOf(m, w, 'V')?.lemma ?? w;
+  const flat = toks.flat().filter(isWord).map((w) => w.toLowerCase());
+  const placed = new Set(inputs.filter((w) => {
+    const sw = stem(w);
+    return flat.some((t) => t === w || stem(t) === sw || (w.length > 4 && t.startsWith(w.slice(0, -1))));
+  }));
+  const field: Field = { vec: centroid(m.vecs, inputs), sim: new Map() };
+  const c: Candidate = { model: toks, shown: toks, placed };
+  return { c, ...score(m, c, inputs, field) };
 }

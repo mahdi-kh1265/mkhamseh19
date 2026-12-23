@@ -14,3 +14,6 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 *.log
+
+# muse language model (served from Hugging Face, local copy only for testing)
+public/models/

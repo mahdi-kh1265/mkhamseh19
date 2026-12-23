@@ -25,10 +25,12 @@
     <div class="muse-poem"></div>
     <p class="muse-stamp"></p>
   </div>
+  <p id="muse-waking" class="muse-waking" aria-live="polite" hidden></p>
 </div>
 
 <script>
-  import { hydrate, compose, type MuseModel } from '../lib/muse';
+  import { hydrate, compose, scoreLines, type MuseModel } from '../lib/muse';
+  import { lmConfigured, loadLM, writeDrafts } from '../lib/muse-lm';
 
   let model: MuseModel | null = null;
   const ready = fetch('/muse-model.json')
@@ -39,6 +41,66 @@
   const out = document.getElementById('muse-out') as HTMLElement;
   const poemEl = out.querySelector('.muse-poem') as HTMLElement;
   const stampEl = out.querySelector('.muse-stamp') as HTMLElement;
+  const noteEl = document.getElementById('muse-waking') as HTMLElement;
+
+  type Shown = { lines: string[]; legibility: number | null; sense: number | null; sound?: number | null };
+
+  function show(poem: Shown, seed: number, deep: boolean) {
+    poemEl.replaceChildren();
+    stampEl.textContent = '';
+    out.hidden = false;
+    poem.lines.forEach((line, i) => {
+      const p = document.createElement('p');
+      p.textContent = line;
+      p.style.animationDelay = `${0.2 + i * 0.9}s`;
+      poemEl.appendChild(p);
+    });
+    const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).toLowerCase();
+    const no = String(seed % 10000).padStart(4, '0');
+    // the judge's estimate that this reads like a person wrote it
+    const leg = poem.legibility === null ? '' : ` · human ${poem.legibility.toFixed(2)}`;
+    const sense = poem.sense === null ? '' : ` · sense ${poem.sense.toFixed(2)}`;
+    const sound = poem.sound == null ? '' : ` · sound ${poem.sound.toFixed(2)}`;
+    stampEl.textContent = `poem no. ${no} · ${time}${deep ? ' · the deep muse' : ''}${leg}${sense}${sound}`;
+    stampEl.style.animationDelay = `${0.2 + poem.lines.length * 0.9}s`;
+  }
+
+  const render = (l: string, i: number) => {
+    let x = l.replace(/\ba ([aeiou])/gi, 'an $1').replace(/\ban ([^aeiou\s])/gi, 'a $1');
+    x = x.replace(/[.;:,]+$/, '');
+    return i === 2 ? x.replace(/[,;:]+$/, '') : x;
+  };
+
+  /** the small model writes drafts; the muse's own judge picks one */
+  async function deep(words: string[], seed: number): Promise<boolean> {
+    if (!model) return false;
+    const drafts = await writeDrafts(words, 4);
+    const scored = drafts.map((d) => scoreLines(model!, words, d)).sort((a, b) => b.s - a.s);
+    const best = scored[0];
+    if (!best || (best.c.placed?.size ?? 0) < Math.min(2, words.filter(Boolean).length)) return false;
+    show({ lines: best.c.shown.map((t, i) => render(t.join(' ').replace(/ ([,.;:!?])/g, '$1'), i)), legibility: best.leg, sense: best.sense, sound: best.sound }, seed, true);
+    return true;
+  }
+
+  let ticket = 0;
+  let lmState: 'off' | 'waking' | 'ready' | 'failed' = lmConfigured() ? 'off' : 'failed';
+
+  function wake(onReady: () => void) {
+    if (lmState === 'waking') return;
+    lmState = 'waking';
+    noteEl.hidden = false;
+    noteEl.textContent = 'a deeper muse is waking (once, about 140 MB)…';
+    loadLM((f) => (noteEl.textContent = `a deeper muse is waking… ${Math.round(f * 100)}%`))
+      .then(() => {
+        lmState = 'ready';
+        noteEl.textContent = 'it is awake. it is rewriting your poem.';
+        onReady();
+      })
+      .catch(() => {
+        lmState = 'failed';
+        noteEl.hidden = true;
+      });
+  }
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -46,28 +108,28 @@
     if (!model) return;
     const words = [...form.querySelectorAll('input')].map((i) => (i as HTMLInputElement).value);
     const seed = (Math.random() * 2 ** 32) >>> 0;
-    const poem = compose(model, words, seed);
+    const mine = ++ticket;
 
-    poemEl.replaceChildren();
-    stampEl.textContent = '';
-    out.hidden = false;
+    if (lmState === 'ready') {
+      stampEl.textContent = 'writing…';
+      out.hidden = false;
+      poemEl.style.opacity = '0.35';
+      const ok = await deep(words, seed).catch(() => false);
+      poemEl.style.opacity = '';
+      if (mine !== ticket) return;
+      if (ok) return;
+    }
 
-    poem.lines.forEach((line, i) => {
-      const p = document.createElement('p');
-      p.textContent = line;
-      p.style.animationDelay = `${0.2 + i * 0.9}s`;
-      poemEl.appendChild(p);
-    });
+    // the quick muse answers at once
+    show(compose(model, words, seed), seed, false);
 
-    const now = new Date();
-    const time = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).toLowerCase();
-    const no = String(seed % 10000).padStart(4, '0');
-    // the judge's estimate that this reads like a person wrote it
-    const leg = poem.legibility === null ? '' : ` · human ${poem.legibility.toFixed(2)}`;
-    const sense = poem.sense === null ? '' : ` · sense ${poem.sense.toFixed(2)}`;
-    const sound = poem.sound == null ? '' : ` · sound ${poem.sound.toFixed(2)}`;
-    stampEl.textContent = `poem no. ${no} · ${time}${leg}${sense}${sound}`;
-    stampEl.style.animationDelay = `${0.2 + poem.lines.length * 0.9}s`;
+    if (lmState === 'off') {
+      wake(async () => {
+        if (mine !== ticket) { noteEl.hidden = true; return; }
+        const ok = await deep(words, seed).catch(() => false);
+        noteEl.hidden = true;
+      });
+    }
   });
 
   // arriving from the full moon: the muse chooses the words itself

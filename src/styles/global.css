@@ -274,21 +274,33 @@ html:not(.night) .top-nav .moon {
 }
 
 .sky-sign svg { overflow: visible; filter: drop-shadow(0 1px 1.5px rgba(0,0,0,0.25)); }
-.sky-sign .ss-cloud { fill: url(#ss-g); }
-.sky-sign .ss-cloud-shade { fill: rgba(70, 66, 60, 0.28); }
-.sky-sign .ss-sun { fill: url(#ss-sun-g); }
-.sky-sign .ss-rays path, .sky-sign .ss-drops path, .sky-sign .ss-fog path {
-  fill: none; stroke-width: 1.6; stroke-linecap: round;
+.sky-sign .ss-rays line { stroke: #e7b04e; stroke-width: 1.3; stroke-linecap: round; }
+.sky-sign .ss-rays { transform-origin: 16px 16px; animation: ss-turn 40s linear infinite; }
+.sky-sign .ss-drift { animation: ss-drift 9s ease-in-out infinite alternate; }
+.sky-sign .ss-drift-slow { animation: ss-drift 14s ease-in-out infinite alternate-reverse; }
+.sky-sign .ss-drop line { stroke: #8fb0cf; stroke-width: 0.7; stroke-linecap: round; }
+.sky-sign .ss-drop { animation: ss-rain 0.75s linear infinite; }
+.sky-sign .ss-flake circle { fill: #fff; }
+.sky-sign .ss-flake { animation: ss-snow 3.2s linear infinite; }
+.sky-sign .ss-bolt { fill: #f3d26b; opacity: 0; animation: ss-bolt 5s infinite; }
+.sky-sign .ss-flash { opacity: 0; pointer-events: none; animation: ss-flash 5s infinite; }
+.sky-sign .ss-fogband { fill: #c9c5bd; opacity: 0.7; animation: ss-fog 7s ease-in-out infinite alternate; }
+.sky-sign .ss-star { fill: #f4ecc9; }
+.sky-sign .ss-twinkle { animation: ss-twinkle 3s ease-in-out infinite; transform-box: fill-box; }
+html.night .sky-sign .ss-cloud-shade { opacity: 1; }
+.sky-sign.still * { animation: none !important; }
+.sky-sign.still .ss-bolt { opacity: 1; }
+@keyframes ss-turn { to { transform: rotate(360deg); } }
+@keyframes ss-drift { from { translate: -1.2px 0; } to { translate: 1.2px 0; } }
+@keyframes ss-rain { from { translate: 0.4px -3px; opacity: 0; } 15% { opacity: 1; } to { translate: -1.6px 11px; opacity: 0.2; } }
+@keyframes ss-snow {
+  from { translate: 0 -2px; opacity: 0; } 12% { opacity: 1; }
+  35% { translate: 1px 3px; } 65% { translate: -1px 7px; } to { translate: 0.5px 11px; opacity: 0.3; }
 }
-.sky-sign .ss-rays path { stroke: #d9a441; }
-.sky-sign .ss-drops path { stroke: #7f9bb5; }
-.sky-sign .ss-fog path { stroke: #a8a39a; opacity: 0.8; }
-.sky-sign .ss-bolt { fill: #e8c25a; }
-.sky-sign .ss-flakes circle { fill: #f4f4f6; stroke: #a9a9b0; stroke-width: 0.4; }
-.sky-sign .ss-star { fill: #efe6c4; }
-.sky-sign .ss-grain * { fill: #fff !important; stroke: #fff !important; }
-.sky-sign .ss-grain .ss-cloud-shade { display: none; }
-html.night .sky-sign .ss-cloud { opacity: 0.82; }
+@keyframes ss-bolt { 0%, 78%, 86%, 100% { opacity: 0; } 80%, 84% { opacity: 1; } }
+@keyframes ss-flash { 0%, 79%, 82%, 100% { opacity: 0; } 80% { opacity: 0.35; } }
+@keyframes ss-fog { from { translate: -3px 0; } to { translate: 3px 0; } }
+@keyframes ss-twinkle { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
 .top-nav a.moon,
 .top-nav a.moon:hover {
@@ -995,3 +1007,6 @@ html.night .door-wood { fill: #4a3424; }
   45% { transform: translateX(3px) rotate(0.5deg); }
   70% { transform: translateX(-2px); }
 }
+
+.muse-waking { color: var(--muted); font-size: 0.8rem; font-style: italic; margin-top: 0.6rem; }
+.muse-poem { transition: opacity 0.4s; }
