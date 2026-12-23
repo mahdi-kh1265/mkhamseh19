@@ -24,7 +24,7 @@ if (!lastUpdated) lastUpdated = new Date().toISOString().slice(0, 10);
 
   <p>
     The <a href="/muse">stochastic muse</a> is a small poetry machine. It takes six words and returns three lines.
-    It has read everything in <em>fragments</em> and nothing else, and keeps a Bayesian model of how one word follows another.
+    It has read everything in <em>fragments</em> and Pascal's <em>Pensées</em>, and keeps a Bayesian model of how one word follows another.
     It writes several hundred poems each time you ask, throws away the ones that steal from me, and gives you one of the few it can live with.
     A small judge, trained on my lines against its own best attempts, decides how human each one sounds.
     After the first poem, a deeper muse wakes: a small language model (<a href="https://huggingface.co/mahdikh1265/muse-lm">muse-lm</a>, 135 million parameters) taught on my lines and Pascal's, running in your browser. It writes six drafts; the muse keeps the one that uses the most of your words and never one of my own lines.
