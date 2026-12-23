@@ -8,12 +8,13 @@ import { resolve } from 'node:path';
 import { fragments } from '../data/fragments.ts';
 import {
   COPY_WINDOW, STOP, TAG_PARAMS, Ngram, addCooc, addSeq, centroid, coherence, emptyCounts, isContent, isWord,
-  legibilityFeatures, mergeCooc, mergeCounts, mulberry32, tokenize, unpackVectors,
+  legibility, legibilityFeatures, mergeCooc, mergeCounts, mulberry32, tokenize, unpackVectors,
   type Cooc, type Legibility, type MuseModelJSON, type NgramCounts, type Skeleton, type Tag,
 } from './muse-core.ts';
 import { buildVectors } from './muse-vectors.ts';
 import pensees from '../data/pensees.json' with { type: 'json' };
 import { LexiconBuilder, tagSentence } from './muse-tag.ts';
+import { JUDGE_FEATURES, hydrate, judgeFeatures, rankCandidates } from './muse.ts';
 
 const FRAG_WEIGHT = 6; // your own voice counts this many times over
 const PARAMS = { a2: 1.6, a1: 2.2, b: 0.5 };
@@ -57,7 +58,7 @@ function toLines(toks: string[]): string[][] {
   return [toks.slice(0, a), toks.slice(a, b), toks.slice(b)].filter((l) => l.length);
 }
 
-function fitLogistic(X: number[][], y: number[]): Legibility {
+export function fitLogistic(X: number[][], y: number[], sw: number[] = X.map(() => 1), l2 = 0.01): Legibility {
   const d = X[0].length;
   const mean = Array(d).fill(0), std = Array(d).fill(0);
   for (const x of X) x.forEach((v, i) => (mean[i] += v / X.length));
@@ -66,15 +67,16 @@ function fitLogistic(X: number[][], y: number[]): Legibility {
   const Z = X.map((x) => x.map((v, i) => (v - mean[i]) / std[i]));
   const w = Array(d).fill(0);
   let b = 0;
-  const lr = 0.1, l2 = 0.01;
+  const lr = 0.1;
+  const W = sw.reduce((a, b) => a + b, 0);
   for (let it = 0; it < 3000; it++) {
     const gw = Array(d).fill(0);
     let gb = 0;
     Z.forEach((z, k) => {
       const p = 1 / (1 + Math.exp(-(b + z.reduce((s, v, i) => s + v * w[i], 0))));
-      const e = p - y[k];
-      z.forEach((v, i) => (gw[i] += (e * v) / Z.length));
-      gb += e / Z.length;
+      const e = (p - y[k]) * sw[k];
+      z.forEach((v, i) => (gw[i] += (e * v) / W));
+      gb += e / W;
     });
     for (let i = 0; i < d; i++) w[i] -= lr * (gw[i] + l2 * w[i]);
     b -= lr * gb;
@@ -82,10 +84,16 @@ function fitLogistic(X: number[][], y: number[]): Legibility {
   return { mean, std, w, b };
 }
 
-function calibrate(sents: Tagged[], books: Books | null) {
+function split(sents: Tagged[], frac = 0.25) {
   const rand = mulberry32(19);
   const held: Tagged[] = [], train: Tagged[] = [];
-  for (const s of sents) (rand() < 0.25 ? held : train).push(s);
+  for (const s of sents) (rand() < frac ? held : train).push(s);
+  return { held, train };
+}
+
+function calibrate(sents: Tagged[], books: Books | null) {
+  const rand = mulberry32(23);
+  const { held, train } = split(sents);
   const m = assemble(train, books);
   const W = new Ngram(m.words, PARAMS.a2, PARAMS.a1, PARAMS.b);
   const T = new Ngram(m.tags, TAG_PARAMS.a2, TAG_PARAMS.a1, TAG_PARAMS.b);
@@ -150,16 +158,7 @@ function clauses(s: Tagged): Skeleton[] {
   return out;
 }
 
-let cached: MuseModelJSON | null = null;
-
-export function buildMuseModel(): MuseModelJSON {
-  if (cached) return cached;
-  const books = loadBooks();
-
-  const sents: Tagged[] = [];
-  for (const f of fragments) {
-    for (const toks of tokenize(f.body ?? '')) sents.push({ toks, tags: tagSentence(toks) });
-  }
+function makeModel(sents: Tagged[], books: Books | null, legibility: Legibility, quiet = false): MuseModelJSON {
   const m = assemble(sents, books);
 
   const copy = new Set<string>();
@@ -195,7 +194,6 @@ export function buildMuseModel(): MuseModelJSON {
   }
   const mean = cs.reduce((a, b) => a + b, 0) / Math.max(cs.length, 1);
   const std = Math.sqrt(cs.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(cs.length, 1)) || 0.1;
-  console.log(`[muse] ${vectors.words.length} word vectors; sense band ${mean.toFixed(3)} ± ${std.toFixed(3)}`);
 
   const skeletons: Skeleton[] = sents.flatMap(clauses);
   for (const p of pensees as { text: string }[]) {
@@ -203,9 +201,12 @@ export function buildMuseModel(): MuseModelJSON {
       for (const c of clauses({ toks, tags: tagSentence(toks) })) skeletons.push({ ...c, f: 0 });
     }
   }
-  console.log(`[muse] ${skeletons.length} skeleton clauses`);
+  if (!quiet) {
+    console.log(`[muse] ${vectors.words.length} word vectors; sense band ${mean.toFixed(3)} ± ${std.toFixed(3)}`);
+    console.log(`[muse] ${skeletons.length} skeleton clauses`);
+  }
 
-  cached = {
+  return {
     skeletons,
     vectors,
     sense: { mean, std },
@@ -214,10 +215,104 @@ export function buildMuseModel(): MuseModelJSON {
     lexicon: m.lexicon,
     content,
     copyGrams: [...copy],
-    legibility: calibrate(sents, books),
+    legibility,
     params: PARAMS,
     sources: ['fragments', ...(books?.sources ?? [])],
   };
+}
+
+// --- the judge: real lines vs. the muse's own best attempts ------------------
+// After Holtzman et al. 2018 ("Learning to Write with Cooperative
+// Discriminators"): a small classifier learns what separates your real lines
+// from what the muse actually produces, so it learns the muse's specific
+// failures. Two rounds: the second round's negatives are poems the muse wrote
+// while already trying to fool the first judge.
+function trainJudge(sents: Tagged[], full: MuseModelJSON): Legibility {
+  // the judge sees only grammar and style, so real examples can come from everything we have
+  const model: MuseModelJSON = { ...full, judge: undefined };
+  const m = hydrate(model);
+  const held: Tagged[] = [...sents];
+  for (const p of pensees as { text: string }[]) for (const toks of tokenize(p.text)) held.push({ toks, tags: tagSentence(toks) });
+  const rand = mulberry32(42);
+
+  // real poems in the muse's shape: three consecutive clauses of yours
+  const realLines: string[][] = [];
+  for (const s of held) {
+    let cur: string[] = [];
+    const flush = () => {
+      const n = cur.filter(isWord).length;
+      if (n >= 2 && n <= 12) realLines.push(cur);
+      cur = [];
+    };
+    s.toks.forEach((tok, i) => {
+      if (s.tags[i] === ',' || tok === '?') flush();
+      else cur.push(tok);
+    });
+    flush();
+  }
+  const pos: number[][] = [];
+  for (let i = 0; i + 3 <= realLines.length; i += 2) {
+    pos.push(judgeFeatures(m, realLines.slice(i, i + 3), (w) => m.lexicon[w] ?? 'N'));
+  }
+
+  const everyday = ['night', 'window', 'hand', 'water', 'mother', 'bread', 'light', 'snow', 'mouth', 'door', 'river', 'bone',
+    'glass', 'salt', 'sleep', 'fire', 'dog', 'city', 'stone', 'apple', 'blood', 'wind', 'teeth', 'house', 'sea', 'field'];
+  const pool = [...model.content.slice(0, 1200), ...everyday];
+  const negatives = (n: number) => {
+    const out: number[][] = [];
+    for (let k = 0; k < n; k++) {
+      const words = Array.from({ length: 6 }, () => pool[Math.floor(rand() * pool.length)]);
+      for (const c of rankCandidates(m, words, Math.floor(rand() * 1e9)).slice(0, 3)) {
+        out.push(judgeFeatures(m, c.c.model, (w) => c.c.tags?.get(w) ?? m.lexicon[w] ?? 'N'));
+      }
+    }
+    return out;
+  };
+
+  const fit = (neg: number[][]) => {
+    const X = [...pos, ...neg];
+    const y = [...pos.map(() => 1), ...neg.map(() => 0)];
+    const sw = [...pos.map(() => neg.length / pos.length), ...neg.map(() => 1)]; // balance the classes
+    return { X, y, sw, J: fitLogistic(X, y, sw, 0.05) };
+  };
+
+  const neg1 = negatives(60);
+  const r1 = fit(neg1);
+  model.judge = r1.J;
+  const m2 = hydrate(model);
+  Object.assign(m, { json: m2.json });
+  const neg2 = negatives(60);
+  const { X, y, sw, J } = fit([...neg1, ...neg2]);
+
+  // 5-fold cross-validated accuracy, so the number printed is honest
+  let right = 0, total = 0;
+  for (let f = 0; f < 5; f++) {
+    const tr = X.map((_, i) => i).filter((i) => i % 5 !== f), te = X.map((_, i) => i).filter((i) => i % 5 === f);
+    const Jf = fitLogistic(tr.map((i) => X[i]), tr.map((i) => y[i]), tr.map((i) => sw[i]), 0.05);
+    for (const i of te) {
+      const p = legibility(Jf, X[i]);
+      right += ((p > 0.5 ? 1 : 0) === y[i] ? 1 : 0) * sw[i];
+      total += sw[i];
+    }
+  }
+  console.log(`[muse] judge: ${pos.length} real poems vs ${neg1.length + neg2.length} muse poems, ${(100 * right / total).toFixed(0)}% balanced accuracy (5-fold)`);
+  console.log(`[muse] judge weights: ${JUDGE_FEATURES.map((n, i) => `${n} ${J.w[i].toFixed(2)}`).join(', ')}`);
+  return J;
+}
+
+let cached: MuseModelJSON | null = null;
+
+export function buildMuseModel(): MuseModelJSON {
+  if (cached) return cached;
+  const books = loadBooks();
+
+  const sents: Tagged[] = [];
+  for (const f of fragments) {
+    for (const toks of tokenize(f.body ?? '')) sents.push({ toks, tags: tagSentence(toks) });
+  }
+  const L0 = calibrate(sents, books);
+  cached = makeModel(sents, books, L0);
+  cached.judge = trainJudge(sents, cached);
   return cached;
 }
 

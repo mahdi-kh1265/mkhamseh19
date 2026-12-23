@@ -15,7 +15,7 @@
  *     row from the fragments.
  */
 import {
-  BOS, BREAKS, COPY_WINDOW, EOS, Ngram, STOP, TAG_PARAMS, centroid, coherence, cos, isContent, isWord, legibility,
+  BOS, BREAKS, COPY_WINDOW, EOS, Ngram, STOP, TAG_PARAMS, tagOfPunct, centroid, coherence, cos, isContent, isWord, legibility,
   legibilityFeatures, mulberry32, unpackVectors,
   type MuseModelJSON, type Skeleton, type Tag,
 } from './muse-core.ts';
@@ -298,6 +298,48 @@ function generateTemplate(
 }
 
 // ---------------------------------------------------------------------------
+// The judge's view of a poem
+// ---------------------------------------------------------------------------
+// Grammar and style only. Word familiarity is deliberately left out: real
+// unseen lines are always "unfamiliar", so a judge that sees it learns
+// "strange = real" and pushes the muse toward safe phrases.
+export const JUDGE_FEATURES = [
+  'pos-slor', 'worst-line-pos', 'violations', 'pos-seams', 'worst-pos',
+  'sense-dev', 'function-words', 'word-length', 'repeats',
+];
+
+export function judgeFeatures(m: MuseModel, lines: string[][], tagOf: (w: string) => Tag): number[] {
+  const [, posSlor, worstLine, violations] = legibilityFeatures(m.W, m.T, lines, tagOf);
+  let tu = BOS, tv = BOS, worst = 0, seams = 0, n = 0;
+  for (const w of lines.flat()) {
+    const t = tagOfPunct(w) ?? tagOf(w);
+    const s = Math.log(m.T.p3(tu, tv, t)) - Math.log(m.T.p1(t));
+    if (s < worst) worst = s;
+    // a grammatical seam: this part of speech never follows that one
+    if (!(m.T.tri.get(tu + ' ' + tv)?.get(t))) seams++;
+    n++;
+    tu = tv; tv = t;
+  }
+  const words = lines.flat().filter(isWord).map((w) => w.toLowerCase());
+  const content = words.filter(isContent);
+  const coh = coherence(m.vecs, content);
+  const z = coh === null ? 0 : (coh - m.json.sense.mean) / m.json.sense.std;
+  const counts = new Map<string, number>();
+  for (const w of content) counts.set(w, (counts.get(w) ?? 0) + 1);
+  let repeats = 0;
+  for (const k of counts.values()) repeats += k - 1;
+  return [
+    posSlor, worstLine, violations,
+    seams / Math.max(n, 1),
+    worst,
+    z * z,
+    words.filter((w) => STOP.has(w)).length / Math.max(words.length, 1),
+    content.reduce((a, w) => a + w.length, 0) / Math.max(content.length, 1),
+    repeats,
+  ];
+}
+
+// ---------------------------------------------------------------------------
 // Scoring
 // ---------------------------------------------------------------------------
 function score(m: MuseModel, c: Candidate, inputs: string[], field: Field) {
@@ -310,9 +352,12 @@ function score(m: MuseModel, c: Candidate, inputs: string[], field: Field) {
 
   // legibility, judged on the model's own tokens (proxies, not your words)
   const tagOf = (w: string): Tag => c.tags?.get(w) ?? m.lexicon[w] ?? 'N';
-  const leg = legibility(m.json.legibility, legibilityFeatures(m.W, m.T, c.model, tagOf));
-  s += 8 * leg;
-  if (leg < CFG.minLegibility) s -= 10;
+  // the judge (if trained) asks: does this read like a real line? otherwise, the simpler legibility check
+  const leg = m.json.judge
+    ? legibility(m.json.judge, judgeFeatures(m, c.model, tagOf))
+    : legibility(m.json.legibility, legibilityFeatures(m.W, m.T, c.model, tagOf));
+  s += (m.json.judge ? 12 : 8) * leg;
+  if (leg < (m.json.judge ? 0.25 : CFG.minLegibility)) s -= 10;
 
   // sense: do the content words hang together about as tightly as yours do?
   // (a band, not a maximum: too tight is cliché, too loose is noise)
@@ -368,16 +413,17 @@ function render(line: string[], last: boolean): string {
   return out.trim();
 }
 
-export function compose(m: MuseModel, rawWords: string[], seed: number): MusePoem {
+export type Scored = { c: Candidate; s: number; leg: number; sense: number };
+
+/** Every candidate for these words, best first. */
+export function rankCandidates(m: MuseModel, rawWords: string[], seed: number): Scored[] {
   const inputs = [...new Set(rawWords.map(normalizeInput).filter(Boolean))];
-  if (inputs.length === 0) {
-    return { lines: ['give me words', 'and I will give you', 'something back'], seed, legibility: null, sense: null };
-  }
+  if (!inputs.length) return [];
   const rand = mulberry32(seed);
   const proxyOf = assignProxies(m, inputs, rand);
   const field: Field = { vec: centroid(m.vecs, [...proxyOf.keys()]), sim: new Map() };
 
-  const scored: { c: Candidate; s: number; leg: number; sense: number }[] = [];
+  const scored: Scored[] = [];
   for (let i = 0; i < CFG.candidates; i++) {
     const c = generateOne(m, proxyOf, rand, field);
     if (c) scored.push({ c, ...score(m, c, inputs, field) });
@@ -399,6 +445,15 @@ export function compose(m: MuseModel, rawWords: string[], seed: number): MusePoe
   }
   scored.sort((a, b) => b.s - a.s);
 
+  return scored;
+}
+
+export function compose(m: MuseModel, rawWords: string[], seed: number): MusePoem {
+  if (![...rawWords].some((w) => normalizeInput(w))) {
+    return { lines: ['give me words', 'and I will give you', 'something back'], seed, legibility: null, sense: null };
+  }
+  const scored = rankCandidates(m, rawWords, seed);
+  const rand = mulberry32(seed ^ 0x9e3779b9);
   const top = scored.slice(0, 12);
   if (!top.length) return { lines: ['the machine', 'was quiet', 'try again'], seed, legibility: null, sense: null };
   const best = top[0].s;

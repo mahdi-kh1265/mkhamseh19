@@ -62,12 +62,8 @@
     const now = new Date();
     const time = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).toLowerCase();
     const no = String(seed % 10000).padStart(4, '0');
-    // the calibrated probability saturates near 1; show a gentler version of the same score
-    const shown = (p: number) => {
-      const q = Math.min(Math.max(p, 1e-6), 1 - 1e-6);
-      return 1 / (1 + Math.exp(-Math.log(q / (1 - q)) / 4));
-    };
-    const leg = poem.legibility === null ? '' : ` · legibility ${shown(poem.legibility).toFixed(2)}`;
+    // the judge's estimate that this reads like a person wrote it
+    const leg = poem.legibility === null ? '' : ` · human ${poem.legibility.toFixed(2)}`;
     const sense = poem.sense === null ? '' : ` · sense ${poem.sense.toFixed(2)}`;
     stampEl.textContent = `poem no. ${no} · ${time}${leg}${sense}`;
     stampEl.style.animationDelay = `${0.2 + poem.lines.length * 0.9}s`;

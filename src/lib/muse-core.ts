@@ -316,6 +316,7 @@ export type MuseModelJSON = {
   params: { a2: number; a1: number; b: number };
   vectors: VectorsJSON;
   skeletons: Skeleton[];
+  judge?: Legibility;
   sense: { mean: number; std: number };
   sources: string[];
 };
