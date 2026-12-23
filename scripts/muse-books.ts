@@ -17,7 +17,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { tokenize, emptyCounts, addSeq, mergeCounts, type NgramCounts } from '../src/lib/muse-core.ts';
+import { tokenize, emptyCounts, addSeq, mergeCounts, addCooc, mergeCooc, type NgramCounts, type Cooc } from '../src/lib/muse-core.ts';
 import { tagSentence, LexiconBuilder } from '../src/lib/muse-tag.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -26,7 +26,7 @@ const manifestPath = resolve(process.argv[3] ?? resolve(here, '../../stochastic-
 const outPath = resolve(here, '../src/data/muse/books.json');
 
 // Tunables
-const BOOK_MASS = 40000; // total pseudo-tokens all books together contribute
+const BOOK_MASS = 12000; // total pseudo-tokens all books together contribute
 const MIN_BI = 2;
 const MIN_TRI = 3;
 const MIN_UNI = 2;
@@ -58,6 +58,7 @@ const corpus = JSON.parse(readFileSync(corpusPath, 'utf8'));
 const words = emptyCounts();
 const tags = emptyCounts();
 const lex = new LexiconBuilder();
+const cooc: Cooc = {};
 const used: string[] = [];
 
 const entries = Object.entries<any>(corpus.sources ?? {}).filter(
@@ -73,6 +74,8 @@ for (const [id, src] of entries) {
   const raw = emptyCounts();
   const rawTags = emptyCounts();
   const srcLex = new LexiconBuilder();
+  const srcCooc: Cooc = {};
+  const free = src.rights === 'public_domain' || src.rights === 'owned';
   let tokens = 0;
   for (const p of src.passages) {
     for (const sent of tokenize(p.text ?? '')) {
@@ -81,16 +84,20 @@ for (const [id, src] of entries) {
       const t = tagSentence(sent);
       addSeq(rawTags, t);
       srcLex.add(sent, t);
+      addCooc(srcCooc, sent);
       tokens += sent.length + 1;
     }
   }
-  // prune what is said only once
-  for (const [w, n] of Object.entries(raw.uni)) if (n < MIN_UNI) delete raw.uni[w];
-  for (const [k, row] of Object.entries(raw.bi)) {
+  // prune what is said only once (not needed for public-domain text)
+  if (!free) for (const [w, row] of Object.entries(srcCooc)) {
+    for (const [c, n] of Object.entries(row)) if (n < 2) delete row[c];
+  }
+  if (!free) for (const [w, n] of Object.entries(raw.uni)) if (n < MIN_UNI) delete raw.uni[w];
+  if (!free) for (const [k, row] of Object.entries(raw.bi)) {
     for (const [w, n] of Object.entries(row)) if (n < MIN_BI) delete row[w];
     if (!Object.keys(row).length) delete raw.bi[k];
   }
-  for (const [k, row] of Object.entries(raw.tri)) {
+  if (!free) for (const [k, row] of Object.entries(raw.tri)) {
     for (const [w, n] of Object.entries(row)) if (n < MIN_TRI) delete row[w];
     if (!Object.keys(row).length) delete raw.tri[k];
   }
@@ -98,6 +105,7 @@ for (const [id, src] of entries) {
   mergeCounts(words, raw, scale);
   mergeCounts(tags, rawTags, scale);
   lex.merge(srcLex.votesJSON(), scale);
+  mergeCooc(cooc, srcCooc); // meaning keeps full counts: PPMI is about who keeps company, not how loud
   used.push(names.get(id) ?? id);
   console.log(`${id}: ${tokens} tokens`);
 }
@@ -138,6 +146,11 @@ const out = {
   },
   tags: { uni: round(tags.uni), bi: capRows(tags.bi, 1e9, false), tri: capRows(tags.tri, 1e9, false) },
   lexicon: lexVotes,
+  cooc: Object.fromEntries(
+    Object.entries(cooc)
+      .filter(([w]) => keep.has(w))
+      .map(([w, row]) => [w, round(Object.fromEntries(Object.entries(row).filter(([c]) => keep.has(c))))]),
+  ),
 };
 
 mkdirSync(dirname(outPath), { recursive: true });

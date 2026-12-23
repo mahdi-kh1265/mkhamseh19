@@ -15,7 +15,8 @@
  *     row from the fragments.
  */
 import {
-  BOS, BREAKS, COPY_WINDOW, EOS, Ngram, STOP, TAG_PARAMS, isWord, legibility, legibilityFeatures, mulberry32,
+  BOS, BREAKS, COPY_WINDOW, EOS, Ngram, STOP, TAG_PARAMS, centroid, coherence, cos, isContent, isWord, legibility,
+  legibilityFeatures, mulberry32, unpackVectors,
   type MuseModelJSON, type Tag,
 } from './muse-core.ts';
 
@@ -23,7 +24,8 @@ export { mulberry32 };
 
 const CFG = {
   userBias: 2.6,
-  candidates: 500,
+  fieldBias: 2.2, // pull toward the meaning of the six words
+  candidates: 320,
   lines: [
     { min: 5, max: 9 },
     { min: 4, max: 8 },
@@ -34,25 +36,36 @@ const CFG = {
 };
 
 export type MuseModel = {
+  next: Map<string, string[]>; // most likely continuations of each word
   W: Ngram;
   T: Ngram;
   lexicon: Record<string, Tag>;
   vocab: string[];
   content: string[];
   copy: Set<string>;
+  vecs: Map<string, Float32Array>;
   json: MuseModelJSON;
 };
+
+/** The meaning of the six words, used during one poem. */
+type Field = { vec: Float32Array | null; sim: Map<string, number> };
 
 export function hydrate(json: MuseModelJSON): MuseModel {
   const { a2, a1, b } = json.params;
   const W = new Ngram(json.words, a2, a1, b);
+  const next = new Map<string, string[]>();
+  for (const [v, row] of W.bi) {
+    next.set(v, [...row.entries()].sort((a, b) => b[1] - a[1]).slice(0, 60).map(([w]) => w));
+  }
   return {
+    next,
     W,
     T: new Ngram(json.tags, TAG_PARAMS.a2, TAG_PARAMS.a1, TAG_PARAMS.b),
     lexicon: json.lexicon,
     vocab: [...W.uni.keys()].filter((w) => w !== EOS && w !== BOS),
     content: json.content,
     copy: new Set(json.copyGrams),
+    vecs: unpackVectors(json.vectors),
     json,
   };
 }
@@ -74,6 +87,7 @@ function normalizeInput(raw: string): string {
 
 function assignProxies(m: MuseModel, words: string[], rand: () => number) {
   const proxyOf = new Map<string, string>();
+  const known = centroid(m.vecs, words);
   for (const w of words) {
     if (m.W.uni.has(w)) {
       proxyOf.set(w, w);
@@ -86,7 +100,15 @@ function assignProxies(m: MuseModel, words: string[], rand: () => number) {
     let pool = m.content.filter((c) => free(c) && shapeOf(c) === shape && want.includes(m.lexicon[c]));
     if (pool.length < 3) pool = m.content.filter((c) => free(c) && want.includes(m.lexicon[c]));
     if (pool.length < 3) pool = m.content.filter(free);
-    const pick = pool[Math.floor(rand() * Math.min(pool.length, 600))];
+    // stand-ins come from the meaning neighbourhood of the words the muse does know
+    if (known) {
+      pool = pool
+        .map((c) => [c, m.vecs.get(c) ? cos(m.vecs.get(c)!, known) : -1] as const)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 25)
+        .map(([c]) => c);
+    }
+    const pick = pool[Math.floor(rand() * Math.min(pool.length, known ? 25 : 600))];
     if (pick) proxyOf.set(pick, w);
   }
   return proxyOf;
@@ -99,12 +121,12 @@ type Candidate = { model: string[][]; shown: string[][] };
 
 function sampleNext(
   m: MuseModel, u: string, v: string,
-  proxyOf: Map<string, string>, usedDisplay: Set<string>, rand: () => number,
+  proxyOf: Map<string, string>, usedDisplay: Set<string>, rand: () => number, field: Field,
 ): string {
   const afterInput = proxyOf.has(v);
   const cands = new Set<string>();
   m.W.tri.get(u + ' ' + v)?.forEach((_, w) => cands.add(w));
-  m.W.bi.get(v)?.forEach((_, w) => cands.add(w));
+  m.next.get(v)?.forEach((w) => cands.add(w));
   proxyOf.forEach((_, w) => cands.add(w));
   for (let i = 0; i < 6; i++) cands.add(m.vocab[Math.floor(rand() * m.vocab.length)]);
 
@@ -115,6 +137,15 @@ function sampleNext(
     let p = m.W.p3(u, v, w);
     const d = proxyOf.get(w);
     if (d && !usedDisplay.has(d)) p *= Math.exp(afterInput ? -1 : CFG.userBias);
+    else if (field.vec && isContent(w)) {
+      let s = field.sim.get(w);
+      if (s === undefined) {
+        const wv = m.vecs.get(w.toLowerCase());
+        s = wv ? cos(wv, field.vec) : 0;
+        field.sim.set(w, s);
+      }
+      p *= Math.exp(CFG.fieldBias * Math.max(s, 0));
+    }
     ws.push(w); ps.push(p); Z += p;
   }
   let r = rand() * Z;
@@ -132,13 +163,13 @@ function trimEnd(line: string[]) {
   return l;
 }
 
-function generateOne(m: MuseModel, proxyOf: Map<string, string>, rand: () => number): Candidate | null {
+function generateOne(m: MuseModel, proxyOf: Map<string, string>, rand: () => number, field: Field): Candidate | null {
   const model: string[][] = [[], [], []];
   const usedDisplay = new Set<string>();
   let u = BOS, v = BOS, li = 0, steps = 0;
 
   while (li < 3 && steps++ < 60) {
-    const w = sampleNext(m, u, v, proxyOf, usedDisplay, rand);
+    const w = sampleNext(m, u, v, proxyOf, usedDisplay, rand, field);
     const line = model[li];
     const { min, max } = CFG.lines[li];
     const wordsInLine = line.filter(isWord).length;
@@ -165,14 +196,14 @@ function generateOne(m: MuseModel, proxyOf: Map<string, string>, rand: () => num
     if (wordsInLine + 1 >= max) li++;
   }
   const trimmed = model.map((l, i) => (i === 2 ? trimEnd(l) : l));
-  if (trimmed.some((l) => l.filter(isWord).length === 0)) return null;
+  if (trimmed.some((l) => l.filter(isWord).length < 2)) return null;
   return { model: trimmed, shown: trimmed.map((l) => l.map((w) => proxyOf.get(w) ?? w)) };
 }
 
 // ---------------------------------------------------------------------------
 // Scoring
 // ---------------------------------------------------------------------------
-function score(m: MuseModel, c: Candidate, inputs: string[], proxyOf: Map<string, string>) {
+function score(m: MuseModel, c: Candidate, inputs: string[], field: Field) {
   const shown = c.shown.flat().filter(isWord).map((w) => w.toLowerCase());
   let s = 0;
 
@@ -185,6 +216,22 @@ function score(m: MuseModel, c: Candidate, inputs: string[], proxyOf: Map<string
   const leg = legibility(m.json.legibility, legibilityFeatures(m.W, m.T, c.model, tagOf));
   s += 8 * leg;
   if (leg < CFG.minLegibility) s -= 10;
+
+  // sense: do the content words hang together about as tightly as yours do?
+  // (a band, not a maximum: too tight is cliché, too loose is noise)
+  const content = c.model.flat().filter(isContent);
+  const coh = coherence(m.vecs, content);
+  let sense = 0.5;
+  if (coh !== null) {
+    const z = (coh - m.json.sense.mean) / m.json.sense.std;
+    sense = Math.exp(-0.5 * z * z);
+    s += 6 * sense;
+  }
+  // relevance: is the poem about the six words at all?
+  if (field.vec) {
+    const pv = centroid(m.vecs, content);
+    if (pv) s += 4 * cos(pv, field.vec);
+  }
 
   let copied = 0;
   for (let i = 0; i + COPY_WINDOW <= shown.length; i++) {
@@ -204,13 +251,13 @@ function score(m: MuseModel, c: Candidate, inputs: string[], proxyOf: Map<string
     const last = [...l].reverse().find(isWord)?.toLowerCase();
     if (last && STOP.has(last)) s -= 5;
   }
-  return { s, leg };
+  return { s, leg, sense };
 }
 
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
-export type MusePoem = { lines: string[]; seed: number; legibility: number | null };
+export type MusePoem = { lines: string[]; seed: number; legibility: number | null; sense: number | null };
 
 function render(line: string[], last: boolean): string {
   line = line.map((w, i) => {
@@ -227,20 +274,21 @@ function render(line: string[], last: boolean): string {
 export function compose(m: MuseModel, rawWords: string[], seed: number): MusePoem {
   const inputs = [...new Set(rawWords.map(normalizeInput).filter(Boolean))];
   if (inputs.length === 0) {
-    return { lines: ['give me words', 'and I will give you', 'something back'], seed, legibility: null };
+    return { lines: ['give me words', 'and I will give you', 'something back'], seed, legibility: null, sense: null };
   }
   const rand = mulberry32(seed);
   const proxyOf = assignProxies(m, inputs, rand);
+  const field: Field = { vec: centroid(m.vecs, [...proxyOf.keys()]), sim: new Map() };
 
-  const scored: { c: Candidate; s: number; leg: number }[] = [];
+  const scored: { c: Candidate; s: number; leg: number; sense: number }[] = [];
   for (let i = 0; i < CFG.candidates; i++) {
-    const c = generateOne(m, proxyOf, rand);
-    if (c) scored.push({ c, ...score(m, c, inputs, proxyOf) });
+    const c = generateOne(m, proxyOf, rand, field);
+    if (c) scored.push({ c, ...score(m, c, inputs, field) });
   }
   scored.sort((a, b) => b.s - a.s);
 
   const top = scored.slice(0, 12);
-  if (!top.length) return { lines: ['the machine', 'was quiet', 'try again'], seed, legibility: null };
+  if (!top.length) return { lines: ['the machine', 'was quiet', 'try again'], seed, legibility: null, sense: null };
   const best = top[0].s;
   const weights = top.map((x) => Math.exp((x.s - best) / CFG.temperature));
   let r = rand() * weights.reduce((a, b) => a + b, 0);
@@ -253,5 +301,6 @@ export function compose(m: MuseModel, rawWords: string[], seed: number): MusePoe
     lines: chosen.c.shown.map((l, i) => render(l, i === 2)),
     seed,
     legibility: chosen.leg,
+    sense: chosen.sense,
   };
 }

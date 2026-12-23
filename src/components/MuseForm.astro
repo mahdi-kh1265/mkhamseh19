@@ -68,7 +68,16 @@
       return 1 / (1 + Math.exp(-Math.log(q / (1 - q)) / 4));
     };
     const leg = poem.legibility === null ? '' : ` · legibility ${shown(poem.legibility).toFixed(2)}`;
-    stampEl.textContent = `poem no. ${no} · ${time}${leg}`;
+    const sense = poem.sense === null ? '' : ` · sense ${poem.sense.toFixed(2)}`;
+    stampEl.textContent = `poem no. ${no} · ${time}${leg}${sense}`;
     stampEl.style.animationDelay = `${0.2 + poem.lines.length * 0.9}s`;
   });
+
+  // arriving from the full moon: the muse chooses the words itself
+  if (new URLSearchParams(location.search).has('moon')) {
+    const pool = ['moon', 'tide', 'silver', 'wolf', 'milk', 'mirror', 'salt', 'sleep', 'white', 'distance', 'window', 'bone'];
+    const picked = pool.sort(() => Math.random() - 0.5).slice(0, 6);
+    form.querySelectorAll('input').forEach((i, k) => ((i as HTMLInputElement).value = picked[k]));
+    ready.then(() => form.requestSubmit());
+  }
 </script>

@@ -10,7 +10,8 @@
     "build": "astro build",
     "preview": "astro preview",
     "astro": "astro",
-    "muse:books": "node --experimental-strip-types --no-warnings scripts/muse-books.ts"
+    "muse:books": "node --experimental-strip-types --no-warnings scripts/muse-books.ts",
+    "muse:gutenberg": "node --experimental-strip-types --no-warnings scripts/muse-gutenberg.ts"
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.7.3",

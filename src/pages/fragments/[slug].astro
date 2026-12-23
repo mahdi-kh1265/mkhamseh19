@@ -2,6 +2,7 @@
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import FragmentNav from '../../components/FragmentNav.astro';
 import { fragments } from '../../data/fragments';
+import { marginalia, annotate } from '../../lib/marginalia';
 
 export function getStaticPaths() {
   // Sort by date descending (same order as index)
@@ -24,6 +25,9 @@ export function getStaticPaths() {
 }
 
 const { fragment, prevSlug, prevTitle, nextSlug, nextTitle } = Astro.props;
+const ann = marginalia().get(fragment.slug);
+const notes = ann?.notes ?? [];
+const body = ann && notes.length ? annotate(ann) : fragment.body;
 ---
 
 <BaseLayout title={`${fragment.title} — Mahdi Khamseh`}>
@@ -33,16 +37,26 @@ const { fragment, prevSlug, prevTitle, nextSlug, nextTitle } = Astro.props;
     <p class="fragment-meta">{fragment.date}</p>
   </div>
 
-  <div class="fragment-body">
+  <div class:list={['fragment-body', { 'has-margin': notes.length > 0 }]}>
     {fragment.image && (
       <img src={fragment.image} alt={fragment.alt || ''} />
     )}
     {fragment.body && (
       fragment.type === 'poem' ? (
-        <div class="poem" set:html={fragment.body} />
+        <div class="poem" set:html={body} />
       ) : (
-        <p set:html={fragment.body} />
+        <p set:html={body} />
       )
+    )}
+    {notes.length > 0 && (
+      <aside class="margin" aria-label="marginalia">
+        {notes.map((n, k) => (
+          <p class="mg-note" data-mg={k}>
+            {n.text}
+            <span class="mg-cite">— Pascal, {n.n}</span>
+          </p>
+        ))}
+      </aside>
     )}
   </div>
 
@@ -52,4 +66,36 @@ const { fragment, prevSlug, prevTitle, nextSlug, nextTitle } = Astro.props;
     nextSlug={nextSlug}
     nextTitle={nextTitle}
   />
+  <script>
+    // wide screens: each note sits level with its dagger. Narrow: tap a dagger to open its note.
+    const body = document.querySelector<HTMLElement>('.fragment-body.has-margin');
+    if (body) {
+      const notes = [...body.querySelectorAll<HTMLElement>('.mg-note')];
+      const marks = [...body.querySelectorAll<HTMLElement>('.mg-mark')];
+      const place = () => {
+        let floor = 0;
+        notes.forEach((n) => {
+          const m = marks.find((x) => x.dataset.mg === n.dataset.mg);
+          if (!m) return;
+          const top = Math.max(m.offsetTop - 4, floor);
+          n.style.top = `${top}px`;
+          floor = top + n.offsetHeight + 16;
+        });
+      };
+      place();
+      addEventListener('resize', place);
+      const toggle = (m: HTMLElement) => {
+        const n = notes.find((x) => x.dataset.mg === m.dataset.mg);
+        n?.classList.toggle('open');
+        m.classList.toggle('open');
+      };
+      marks.forEach((m) => {
+        m.addEventListener('click', () => toggle(m));
+        m.addEventListener('keydown', (e) => { if (e.key === 'Enter') toggle(m); });
+        const n = notes.find((x) => x.dataset.mg === m.dataset.mg);
+        m.addEventListener('mouseenter', () => n?.classList.add('lit'));
+        m.addEventListener('mouseleave', () => n?.classList.remove('lit'));
+      });
+    }
+  </script>
 </BaseLayout>

@@ -7,9 +7,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fragments } from '../data/fragments.ts';
 import {
-  COPY_WINDOW, STOP, TAG_PARAMS, Ngram, addSeq, emptyCounts, isWord, legibilityFeatures, mergeCounts, mulberry32, tokenize,
-  type Legibility, type MuseModelJSON, type NgramCounts, type Tag,
+  COPY_WINDOW, STOP, TAG_PARAMS, Ngram, addCooc, addSeq, centroid, coherence, emptyCounts, isContent, isWord,
+  legibilityFeatures, mergeCooc, mergeCounts, mulberry32, tokenize, unpackVectors,
+  type Cooc, type Legibility, type MuseModelJSON, type NgramCounts, type Tag,
 } from './muse-core.ts';
+import { buildVectors } from './muse-vectors.ts';
 import { LexiconBuilder, tagSentence } from './muse-tag.ts';
 
 const FRAG_WEIGHT = 6; // your own voice counts this many times over
@@ -20,6 +22,7 @@ type Books = {
   words: NgramCounts;
   tags: NgramCounts;
   lexicon: Record<string, Record<string, number>>;
+  cooc?: Cooc;
 };
 
 function loadBooks(): Books | null {
@@ -148,7 +151,31 @@ export function buildMuseModel(): MuseModelJSON {
     .slice(0, 4000)
     .map(([w]) => w);
 
+  // meaning: word vectors from who-keeps-company-with-whom
+  const cooc: Cooc = {};
+  for (const s of sents) addCooc(cooc, s.toks, FRAG_WEIGHT);
+  if (books?.cooc) mergeCooc(cooc, books.cooc);
+  const vectors = buildVectors(cooc);
+  const vecs = unpackVectors(vectors);
+
+  // what "making sense" looks like in your own lines: how tightly their
+  // content words hang together. Poems are later pulled toward this band —
+  // not toward maximum closeness, which would be cliché.
+  const cs: number[] = [];
+  for (const s of sents) {
+    const t = s.toks;
+    for (let i = 0; i + 7 <= t.length; i += 4) {
+      const c = coherence(vecs, t.slice(i, i + 14).filter(isContent));
+      if (c !== null) cs.push(c);
+    }
+  }
+  const mean = cs.reduce((a, b) => a + b, 0) / Math.max(cs.length, 1);
+  const std = Math.sqrt(cs.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(cs.length, 1)) || 0.1;
+  console.log(`[muse] ${vectors.words.length} word vectors; sense band ${mean.toFixed(3)} ± ${std.toFixed(3)}`);
+
   cached = {
+    vectors,
+    sense: { mean, std },
     words: m.words,
     tags: m.tags,
     lexicon: m.lexicon,
@@ -159,4 +186,14 @@ export function buildMuseModel(): MuseModelJSON {
     sources: ['fragments', ...(books?.sources ?? [])],
   };
   return cached;
+}
+
+/** Build-time: a meaning vector for any text (used for marginalia). */
+export function textVector(text: string) {
+  const vecs = unpackVectors(buildMuseModel().vectors);
+  return centroid(vecs, tokenize(text).flat().filter(isContent));
+}
+
+export function museVectors() {
+  return unpackVectors(buildMuseModel().vectors);
 }

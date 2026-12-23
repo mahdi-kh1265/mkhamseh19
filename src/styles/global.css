@@ -241,6 +241,79 @@ input[type="text"]:focus {
   color: #ccc;
 }
 
+/* --- Moon (in the nav) --- */
+
+.top-nav {
+  position: relative;
+}
+
+.moon {
+  position: absolute;
+  right: 2rem;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  line-height: 0;
+}
+
+.top-nav a.moon,
+.top-nav a.moon:hover {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+}
+
+.moon-dark {
+  fill: var(--rule);
+  opacity: 0.55;
+}
+
+.moon-lit {
+  fill: var(--muted);
+}
+
+html.night .moon-lit {
+  fill: #e8e0c8;
+}
+
+.moon-full svg {
+  filter: drop-shadow(0 0 4px rgba(240, 230, 200, 0.7));
+  animation: moon-pulse 5s ease-in-out infinite;
+}
+
+@keyframes moon-pulse {
+  50% { filter: drop-shadow(0 0 9px rgba(240, 230, 200, 0.95)); }
+}
+
+/* --- Weather (Minneapolis, live) --- */
+
+#sky-weather {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 5;
+}
+
+html[data-weather="fog"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  background: radial-gradient(ellipse at 50% 40%, transparent 30%, var(--bg) 120%);
+  opacity: 0.85;
+  backdrop-filter: blur(0.4px);
+  animation: fog-drift 14s ease-in-out infinite;
+}
+
+@keyframes fog-drift {
+  50% { opacity: 0.6; }
+}
+
 /* --- Layout (main content) --- */
 
 .main-content {
@@ -419,6 +492,84 @@ input[type="text"]:focus {
   max-width: 100%;
   display: block;
   margin: 1em 0;
+}
+
+/* --- Marginalia --- */
+
+.fragment-body.has-margin {
+  position: relative;
+}
+
+.mg-mark {
+  color: var(--muted);
+  font-size: 0.7em;
+  margin-left: 2px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.mg-mark:hover,
+.mg-mark.open {
+  color: var(--text);
+}
+
+.mg-note {
+  font-size: 13px;
+  line-height: 1.5;
+  font-style: italic;
+  color: var(--muted);
+  transition: opacity 0.6s ease, color 0.6s ease;
+}
+
+.mg-cite {
+  display: block;
+  margin-top: 0.3em;
+  font-style: normal;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+@media (min-width: 1000px) {
+  .fragment-body.has-margin .poem,
+  .fragment-body.has-margin > p {
+    max-width: 640px;
+  }
+
+  .margin {
+    position: absolute;
+    top: 0;
+    left: 680px;
+    width: 230px;
+  }
+
+  .mg-note {
+    position: absolute;
+    left: 0;
+    width: 100%;
+    margin: 0;
+    padding-left: 12px;
+    border-left: 1px solid var(--rule);
+    opacity: 0.55;
+  }
+
+  .mg-note.lit,
+  .mg-note:hover {
+    opacity: 1;
+    color: var(--text);
+  }
+}
+
+@media (max-width: 999px) {
+  .mg-note {
+    display: none;
+    margin: 1em 0 0;
+    padding-left: 12px;
+    border-left: 1px solid var(--rule);
+  }
+
+  .mg-note.open {
+    display: block;
+  }
 }
 
 /* --- Fragment navigation (old-web buttons) --- */
@@ -720,6 +871,13 @@ body {
 @media (max-width: 700px) {
   .top-nav {
     padding: 10px 1rem 8px 1rem;
+  }
+
+  .moon {
+    right: 1rem;
+    top: auto;
+    bottom: 12px;
+    transform: none;
   }
 
   .top-nav a {

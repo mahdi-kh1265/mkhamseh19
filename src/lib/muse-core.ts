@@ -24,7 +24,10 @@ export const STOP = new Set(
     'i my me you your he she it its we our they their them this that these those ' +
     'not no so if than then into out up do does did have has had will would can could ' +
     'must should what who which when why how all each even just only too very own ' +
-    'myself himself itself one there here').split(' '),
+    'myself himself itself one there here his him her hers us shall may might more most such any some ' +
+    'other every also upon thus therefore though whom whose where while without within since both made ' +
+    'let yet like nothing yourselves ourselves themselves herself yourself said say says make makes thing things ' +
+    'way well much many again ever never always').split(' '),
 );
 
 export function mulberry32(seed: number) {
@@ -109,6 +112,89 @@ export function mergeCounts(into: NgramCounts, from: NgramCounts, scale = 1) {
       for (const [w, n] of Object.entries(row)) dst[w] = (dst[w] ?? 0) + n * scale;
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Co-occurrence (for meaning): content words within a few words of each other
+// ---------------------------------------------------------------------------
+export type Cooc = Record<string, Rec>;
+export const COOC_WINDOW = 4;
+
+export const isContent = (w: string) => isWord(w) && w.length > 2 && !STOP.has(w.toLowerCase());
+
+export function addCooc(c: Cooc, sent: string[], weight = 1) {
+  const ws = sent.filter(isWord).map((w) => w.toLowerCase());
+  for (let i = 0; i < ws.length; i++) {
+    if (!isContent(ws[i])) continue;
+    for (let j = Math.max(0, i - COOC_WINDOW); j <= Math.min(ws.length - 1, i + COOC_WINDOW); j++) {
+      if (j === i || !isContent(ws[j])) continue;
+      (c[ws[i]] ??= {})[ws[j]] = (c[ws[i]][ws[j]] ?? 0) + weight;
+    }
+  }
+}
+
+export function mergeCooc(into: Cooc, from: Cooc, scale = 1) {
+  for (const [w, row] of Object.entries(from)) {
+    const dst = (into[w] ??= {});
+    for (const [c, n] of Object.entries(row)) dst[c] = (dst[c] ?? 0) + n * scale;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Word vectors (packed int8, unit length) and cosine
+// ---------------------------------------------------------------------------
+export type VectorsJSON = { dim: number; words: string[]; data: string };
+
+export function unpackVectors(v: VectorsJSON): Map<string, Float32Array> {
+  const bin = typeof atob === 'function' ? atob(v.data) : Buffer.from(v.data, 'base64').toString('binary');
+  const out = new Map<string, Float32Array>();
+  v.words.forEach((w, i) => {
+    const a = new Float32Array(v.dim);
+    let n = 0;
+    for (let d = 0; d < v.dim; d++) {
+      const b = bin.charCodeAt(i * v.dim + d);
+      a[d] = (b > 127 ? b - 256 : b) / 127;
+      n += a[d] * a[d];
+    }
+    n = Math.sqrt(n) || 1;
+    for (let d = 0; d < v.dim; d++) a[d] /= n;
+    out.set(w, a);
+  });
+  return out;
+}
+
+export function cos(a: Float32Array, b: Float32Array) {
+  let s = 0;
+  for (let i = 0; i < a.length; i++) s += a[i] * b[i];
+  return s;
+}
+
+/** Mean of the unit vectors of the content words found; null if none. */
+export function centroid(vecs: Map<string, Float32Array>, words: string[]): Float32Array | null {
+  let out: Float32Array | null = null;
+  let k = 0;
+  for (const w of words) {
+    const v = vecs.get(w.toLowerCase());
+    if (!v) continue;
+    out ??= new Float32Array(v.length);
+    for (let i = 0; i < v.length; i++) out[i] += v[i];
+    k++;
+  }
+  if (!out) return null;
+  let n = 0;
+  for (let i = 0; i < out.length; i++) n += out[i] * out[i];
+  n = Math.sqrt(n) || 1;
+  for (let i = 0; i < out.length; i++) out[i] /= n;
+  return out;
+}
+
+/** How tightly the content words hang together: mean pairwise cosine. */
+export function coherence(vecs: Map<string, Float32Array>, words: string[]): number | null {
+  const vs = [...new Set(words.map((w) => w.toLowerCase()))].map((w) => vecs.get(w)).filter(Boolean) as Float32Array[];
+  if (vs.length < 2) return null;
+  let s = 0, k = 0;
+  for (let i = 0; i < vs.length; i++) for (let j = i + 1; j < vs.length; j++) { s += cos(vs[i], vs[j]); k++; }
+  return s / k;
 }
 
 // ---------------------------------------------------------------------------
@@ -228,6 +314,8 @@ export type MuseModelJSON = {
   copyGrams: string[];
   legibility: Legibility;
   params: { a2: number; a1: number; b: number };
+  vectors: VectorsJSON;
+  sense: { mean: number; std: number };
   sources: string[];
 };
 

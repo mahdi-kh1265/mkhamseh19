@@ -1,5 +1,6 @@
 ---
 import TopNav from '../components/TopNav.astro';
+import Sky from '../components/Sky.astro';
 import '../styles/global.css';
 
 interface Props {
@@ -44,5 +45,6 @@ const currentPath = Astro.url.pathname;
   <main class:list={["main-content", { wide }]}>
     <slot />
   </main>
+  <Sky />
 </body>
 </html>
