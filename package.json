@@ -9,10 +9,12 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "astro": "astro"
+    "astro": "astro",
+    "muse:books": "node --experimental-strip-types --no-warnings scripts/muse-books.ts"
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.7.3",
-    "astro": "^7.0.2"
+    "astro": "^7.0.2",
+    "compromise": "^14.22.0"
   }
 }

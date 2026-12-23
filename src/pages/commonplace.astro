@@ -15,6 +15,8 @@ function renderEntry(entry: CommonplaceEntry) {
 
   <h2>things I return to</h2>
 
+  <p><button type="button" id="door">open a door</button></p>
+
   {returnTo.map((entry) => (
     <div class="commonplace-entry">
       <span class="commonplace-type">{entry.type}</span>
@@ -31,5 +33,13 @@ function renderEntry(entry: CommonplaceEntry) {
     </div>
   ))}
 
-  
+
+  <script>
+    // sends you somewhere on the list, no explanation
+    document.getElementById('door')?.addEventListener('click', () => {
+      const links = [...document.querySelectorAll<HTMLAnchorElement>('.commonplace-entry a')];
+      const a = links[Math.floor(Math.random() * links.length)];
+      if (a) window.open(a.href, '_blank', 'noopener');
+    });
+  </script>
 </BaseLayout>

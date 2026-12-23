@@ -1,0 +1,119 @@
+---
+/**
+ * /3am — exists only from 3:00 to 3:59 Minneapolis time.
+ * Every other hour it is indistinguishable from the 404 page.
+ * (?at=3 to peek while building.)
+ */
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import LostCard from '../components/LostCard.astro';
+import { nightLog, nightPhoto } from '../data/night';
+
+const hasPhoto = existsSync(resolve(process.cwd(), 'public', nightPhoto.src.replace(/^\//, '')));
+---
+
+<BaseLayout title="not found — Mahdi Khamseh" noindex={true}>
+  <div id="day"><LostCard /></div>
+
+  <div id="night" class="night-page" hidden>
+    <p class="np-clock"><span id="np-time">3:00:00</span> am · Minneapolis</p>
+    <h1>you're up too.</h1>
+    <p class="np-sub">this page is only here for an hour. it closes in <span id="np-left">—</span>.</p>
+
+    <figure class="np-photo">
+      {hasPhoto ? (
+        <img src={nightPhoto.src} alt={nightPhoto.caption} />
+      ) : (
+        <div class="np-frame" role="img" aria-label="a dark photograph"></div>
+      )}
+      <figcaption>{nightPhoto.caption}{!hasPhoto && <span> — still developing</span>}</figcaption>
+    </figure>
+
+    <h2>tonight's poem</h2>
+    <p class="np-note">written by the muse at 3:00, from six words the night chose: <span id="np-words"></span></p>
+    <div id="np-poem" class="np-poem"></div>
+
+    {nightLog.length > 0 && (
+      <>
+        <h2>night log</h2>
+        <div class="np-log">
+          {nightLog.map((e) => (
+            <p><span class="np-log-when">{e.date} · {e.time}</span> {e.text}</p>
+          ))}
+        </div>
+      </>
+    )}
+
+    <p class="np-leave">if you leave, it won't be here when you come back. (it will, tomorrow.)</p>
+  </div>
+
+  <script>
+    import { hydrate, compose, mulberry32 } from '../lib/muse';
+
+    const TZ = 'America/Chicago';
+    const forced = new URLSearchParams(location.search).get('at') === '3';
+    const parts = () =>
+      Object.fromEntries(
+        new Intl.DateTimeFormat('en-US', {
+          timeZone: TZ, hour: 'numeric', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+          year: 'numeric', month: '2-digit', day: '2-digit',
+        }).formatToParts(new Date()).map((p) => [p.type, p.value]),
+      );
+    const isOpen = () => forced || Number(parts().hour) === 3;
+
+    const day = document.getElementById('day')!;
+    const night = document.getElementById('night')!;
+
+    function close() {
+      night.classList.add('np-closing');
+      setTimeout(() => {
+        night.hidden = true;
+        day.hidden = false;
+        document.title = 'not found — Mahdi Khamseh';
+      }, 4000);
+    }
+
+    if (isOpen()) {
+      day.hidden = true;
+      night.hidden = false;
+      document.title = '3 am';
+
+      const tick = () => {
+        const p = parts();
+        document.getElementById('np-time')!.textContent = `3:${p.minute}:${p.second}`;
+        const left = 3599 - (Number(p.minute) * 60 + Number(p.second));
+        const mm = Math.floor(left / 60), ss = left % 60;
+        document.getElementById('np-left')!.textContent = `${mm}:${String(ss).padStart(2, '0')}`;
+        if (!isOpen()) { clearInterval(timer); close(); }
+      };
+      const timer = setInterval(tick, 1000);
+      tick();
+
+      // tonight's poem: the same for everyone, all hour
+      const p = parts();
+      const seed = Number(`${p.year}${p.month}${p.day}`);
+      const pool = ['lamp', 'night', 'window', 'silence', 'laser', 'sleep', 'moth', 'dark', 'cold',
+        'light', 'glass', 'hum', 'tongue', 'clock', 'snow', 'mother', 'atom', 'wire', 'milk', 'door'];
+      const r = mulberry32(seed);
+      const words: string[] = [];
+      while (words.length < 6) {
+        const w = pool[Math.floor(r() * pool.length)];
+        if (!words.includes(w)) words.push(w);
+      }
+      document.getElementById('np-words')!.textContent = words.join(', ');
+      fetch('/muse-model.json')
+        .then((res) => res.json())
+        .then((j) => {
+          const poem = compose(hydrate(j), words, seed);
+          const el = document.getElementById('np-poem')!;
+          poem.lines.forEach((line, i) => {
+            const q = document.createElement('p');
+            q.textContent = line;
+            q.style.animationDelay = `${0.6 + i * 1.2}s`;
+            el.appendChild(q);
+          });
+        });
+    }
+  </script>
+</BaseLayout>

@@ -28,18 +28,22 @@
 </div>
 
 <script>
-  import { train, compose } from '../lib/muse';
-  import { fragments } from '../data/fragments';
+  import { hydrate, compose, type MuseModel } from '../lib/muse';
 
-  const model = train(fragments.map((f) => f.body ?? ''));
+  let model: MuseModel | null = null;
+  const ready = fetch('/muse-model.json')
+    .then((r) => r.json())
+    .then((j) => (model = hydrate(j)));
 
   const form = document.getElementById('muse-form') as HTMLFormElement;
   const out = document.getElementById('muse-out') as HTMLElement;
   const poemEl = out.querySelector('.muse-poem') as HTMLElement;
   const stampEl = out.querySelector('.muse-stamp') as HTMLElement;
 
-  form.addEventListener('submit', (e) => {
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    await ready;
+    if (!model) return;
     const words = [...form.querySelectorAll('input')].map((i) => (i as HTMLInputElement).value);
     const seed = (Math.random() * 2 ** 32) >>> 0;
     const poem = compose(model, words, seed);
@@ -58,7 +62,13 @@
     const now = new Date();
     const time = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).toLowerCase();
     const no = String(seed % 10000).padStart(4, '0');
-    stampEl.textContent = `poem no. ${no} · ${time}`;
+    // the calibrated probability saturates near 1; show a gentler version of the same score
+    const shown = (p: number) => {
+      const q = Math.min(Math.max(p, 1e-6), 1 - 1e-6);
+      return 1 / (1 + Math.exp(-Math.log(q / (1 - q)) / 4));
+    };
+    const leg = poem.legibility === null ? '' : ` · legibility ${shown(poem.legibility).toFixed(2)}`;
+    stampEl.textContent = `poem no. ${no} · ${time}${leg}`;
     stampEl.style.animationDelay = `${0.2 + poem.lines.length * 0.9}s`;
   });
 </script>

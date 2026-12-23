@@ -1,0 +1,64 @@
+---
+import { fragments } from '../data/fragments';
+
+// Loose lines from the fragments: one is handed to whoever gets lost.
+const lost = fragments.flatMap((f) =>
+  (f.body ?? '')
+    .replace(/<[^>]+>/g, '')
+    .split(/[.!?;:]|\s[–—]\s/)
+    .map((s) => s.trim().replace(/^[,(“"]+|[,)”"]+$/g, '').trim())
+    .filter((s) => {
+      const n = s.split(/\s+/).length;
+      return n >= 6 && n <= 16;
+    })
+    .map((line) => ({ line, slug: f.slug })),
+);
+---
+
+<div class="lost">
+<h1><strong>not found</strong></h1>
+  <p>this page was here once. or it was going to be.</p>
+
+  <div class="card" aria-label="catalog card">
+    <div class="card-hole"></div>
+    <div class="card-row"><span>call no.</span><span>404.∅</span></div>
+    <div class="card-row"><span>title</span><span id="card-title">—</span></div>
+    <div class="card-row"><span>last seen</span><span id="card-seen">—</span></div>
+    <div class="card-row"><span>note</span><span id="card-note">—</span></div>
+    <span class="card-stamp">missing</span>
+  </div>
+
+  <p>while you're here, a line someone left behind:</p>
+  <p class="lost-line"><a id="lost-link" href="/fragments">…</a></p>
+
+  <p style="margin-top: 2em;"><a href="/">go home</a> · <a href="/fragments">fragments</a></p>
+
+  <script define:vars={{ lost }}>
+    const pick = (a) => a[Math.floor(Math.random() * a.length)];
+    const notes = [
+      'checked out in 1987 and never returned',
+      'misfiled under “longing”',
+      'removed at the author’s request',
+      'the pages were blank, so we let it go',
+      'reportedly eaten by a dog',
+      'it was never written',
+      'last borrower left no name',
+      'found water-damaged; illegible',
+      'may be in another language',
+      'returned, but to the wrong library',
+    ];
+    const path = decodeURIComponent(location.pathname).replace(/\/$/, '') || '/';
+    document.getElementById('card-title').textContent = path;
+    const y = 1971 + Math.floor(Math.random() * 55);
+    const d = new Date(y, Math.floor(Math.random() * 12), 1 + Math.floor(Math.random() * 28));
+    document.getElementById('card-seen').textContent =
+      Math.random() < 0.15 ? 'never' : d.toISOString().slice(0, 10);
+    document.getElementById('card-note').textContent = pick(notes);
+    const l = pick(lost);
+    if (l) {
+      const a = document.getElementById('lost-link');
+      a.textContent = '“' + l.line + '”';
+      a.href = '/fragments/' + l.slug;
+    }
+  </script>
+</div>

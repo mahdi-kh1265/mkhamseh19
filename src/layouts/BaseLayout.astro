@@ -5,9 +5,10 @@ import '../styles/global.css';
 interface Props {
   title: string;
   wide?: boolean;
+  noindex?: boolean;
 }
 
-const { title, wide = false } = Astro.props;
+const { title, wide = false, noindex = false } = Astro.props;
 const currentPath = Astro.url.pathname;
 ---
 
@@ -17,6 +18,7 @@ const currentPath = Astro.url.pathname;
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="Mahdi Khamseh — a small index of things I return to, things I make, and things I have not quite figured out." />
+  {noindex && <meta name="robots" content="noindex, nofollow" />}
   <title>{title}</title>
   <script is:inline>
     // after dark in Minneapolis, the site goes dark too. ?time=night / ?time=day to peek.
@@ -29,6 +31,16 @@ const currentPath = Astro.url.pathname;
 </head>
 <body>
   <TopNav currentPath={currentPath} />
+  <script is:inline>
+    (function () {
+      var t = document.title;
+      document.addEventListener('visibilitychange', function () {
+        if (document.hidden) { t = document.title; document.title = 'talk to me slowly'; }
+        else document.title = t;
+      });
+      console.log('%cyou looked.\n%csome pages keep hours.', 'font: italic 15px Georgia; color: #8a8270', 'font: 12px Georgia; color: #8a8270');
+    })();
+  </script>
   <main class:list={["main-content", { wide }]}>
     <slot />
   </main>
